@@ -1,0 +1,14 @@
+main.go
+  h_a3f313f3d96276 6,12-18
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "26.9.9",
+  "base_commit_sha": "e3bff974b0ca7b53b82550739b7d32671254f58e",
+  "prompts": {},
+  "humans": {
+    "h_a3f313f3d96276": {
+      "author": "liuxingyu <yuwen002@163.com>"
+    }
+  }
+}
