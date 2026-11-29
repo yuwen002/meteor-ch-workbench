@@ -473,3 +473,16 @@ Meteor CH Workbench 正在从旧 Wails / Vue 实现全量重写为 Go + Gio 原�
 - 数据库右键「创建表 SQL」已改为调用新生成器，生成可编辑 SQL 到编辑器；这只是迁移了 DDL 核心和 SQL 模板入口，**尚未实现旧版可视化建表表单、列增删排序和实时预览 UI**。
 - 新增 `create_table_ddl_test.go`，覆盖复杂标识符、注释引号、默认值、MergeTree 默认排序、Memory 引擎和无效定义。
 - 代码提交：`996fa868`（DDL 核心）、`de5d867c`（测试）、`c2890204`（右键入口接入）。当前最新 head 的 CI 尚待检查；本轮未执行本地 gofmt / go test / go vet / build，也未进行真实桌面 GUI 验收。
+
+
+## 14. 2026-11-29：迁入编辑表结构 ALTER SQL 核心
+
+- 上一轮建表 DDL 提交 `e48cccd5` 的当前 head CI 已完成：Windows preview 与 Test and build 均成功。
+- 新增 `internal/gui/gioapp/app/edit_table_ddl.go`，迁入旧版编辑表结构的核心变更模型与 SQL 生成逻辑，支持 MODIFY / RENAME / ADD（FIRST / AFTER）/ DROP。
+- 修改列支持类型、默认表达式和注释；通过指针区分「不修改」与「清空默认值 / 注释」，生成逐条 ALTER 语句，便于后续 UI 逐条预览和定位失败项。
+- 对数据库、表、列名及必需的新列名做校验；拒绝空变更、空修改和未知操作类型；标识符与注释沿用统一转义逻辑。
+- 新增 `edit_table_ddl_test.go`，覆盖四类变更、特殊标识符、默认值 / 注释清空以及无效输入。
+- 对象右键「生成 ALTER 模板」入口已接入新生成器，不再直接拼接 ALTER SQL 字符串。
+- 本轮提交：`df452d6e`（生成核心）、`ae4f1f06`（测试）、`93431ac7`（右键入口接入）。
+- **迁移边界**：可视化编辑表 Modal 尚未迁入；尚未实现从 DESCRIBE 载入完整字段、字段差异列表、执行前确认、逐条执行和失败后刷新。DROP 仍只是 SQL 模板，不是安全删除功能。
+- 本轮未在本地运行 gofmt / go test / go vet / build，未进行 Windows / macOS / Linux 桌面实机验收；以最新 head CI 为准。
