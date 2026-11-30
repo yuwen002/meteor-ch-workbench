@@ -26,15 +26,18 @@ func (s *workspace) openEditTableForm(database, table string) {
 func (s *workspace) layoutEditTableForm(gtx layout.Context) layout.Dimensions {
 	f := &s.editTableForm
 	if !f.open { return layout.Dimensions{} }
-	if f.close.Clicked(gtx) { f.open = false; return layout.Dimensions{} }
-	if f.addColumn.Clicked(gtx) && !f.loading { f.appendColumn() }
-	if f.insertSQL.Clicked(gtx) && !f.loading {
+	if f.close.Clicked(gtx) && !f.applying { f.open = false; return layout.Dimensions{} }
+	if f.addColumn.Clicked(gtx) && !f.loading && !f.applying { f.appendColumn() }
+	if f.apply.Clicked(gtx) && !f.loading && !f.applying {
+		s.applyEditTableChanges()
+	}
+	if f.insertSQL.Clicked(gtx) && !f.loading && !f.applying {
 		changes, err := f.changes()
 		if err != nil {
 			f.error = err.Error()
 		} else if f.hasDrops() && !f.confirmDrop {
 			f.confirmDrop = true
-			f.error = "检测到删除字段操作。请确认：DROP COLUMN 会删除该字段及其数据；再次点击确认后仅生成 SQL，不会自动执行。"
+			f.error = "检测到删除字段操作。请再次点击确认；DROP COLUMN 会删除该字段及其数据。"
 		} else {
 			statements, buildErr := buildAlterTableSQL(f.database, f.table, changes)
 			if buildErr != nil {
@@ -47,6 +50,7 @@ func (s *workspace) layoutEditTableForm(gtx layout.Context) layout.Dimensions {
 		}
 	}
 	if !f.hasDrops() { f.confirmDrop = false }
+	if f.applying { f.error = "正在逐条执行 ALTER；请勿关闭窗口或切换连接。" }
 
 	field := func(gtx layout.Context, label string, editor *widget.Editor, hint string) layout.Dimensions {
 		return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
@@ -72,6 +76,7 @@ func (s *workspace) layoutEditTableForm(gtx layout.Context) layout.Dimensions {
 		layout.Rigid(s.divider),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if f.loading { return styledText(s.theme, "正在读取表结构…", unit.Sp(11), colorTextMuted)(gtx) }
+			if f.applying { return styledText(s.theme, "正在应用表结构变更…", unit.Sp(11), colorWarning)(gtx) }
 			return styledText(s.theme, "修改现有字段名称、类型、默认值和注释；删除字段需二次确认。", unit.Sp(10), colorTextMuted)(gtx)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
@@ -193,11 +198,19 @@ func (s *workspace) layoutEditTableForm(gtx layout.Context) layout.Dimensions {
 				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
 					return styledText(s.theme, "仅生成到 SQL 编辑器，不会自动执行 DDL", unit.Sp(9), colorTextMuted)(gtx)
 				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.smallButton(gtx, &f.close, "取消", false) }),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.smallButton(gtx, &f.close, "取消", f.applying) }),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					label := "生成 ALTER SQL"
 					if f.confirmDrop { label = "确认生成含 DROP 的 SQL" }
-					return s.primaryButton(gtx, &f.insertSQL, label, f.loading)
+					return s.smallButton(gtx, &f.insertSQL, label, f.loading || f.applying)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					label := "应用变更"
+					if f.confirmApply {
+						label = "确认应用变更"
+						if f.hasDrops() { label = "确认应用（含 DROP）" }
+					}
+					return s.primaryButton(gtx, &f.apply, label, f.loading || f.applying || !s.connected)
 				}),
 			)
 		}),
