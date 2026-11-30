@@ -1,0 +1,50 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"testing"
+)
+
+func TestExecuteAlterStatementsStopsAtFirstFailure(t *testing.T) {
+	statements := []string{"ALTER 1", "ALTER 2", "ALTER 3"}
+	wantErr := errors.New("ddl rejected")
+	var executed []string
+	completed, failed, err := executeAlterStatements(context.Background(), statements, func(_ context.Context, statement string) error {
+		executed = append(executed, statement)
+		if statement == "ALTER 2" { return wantErr }
+		return nil
+	})
+	if completed != 1 || failed != "ALTER 2" || !errors.Is(err, wantErr) {
+		t.Fatalf("unexpected result: completed=%d failed=%q err=%v", completed, failed, err)
+	}
+	if !reflect.DeepEqual(executed, []string{"ALTER 1", "ALTER 2"}) {
+		t.Fatalf("execution did not stop at first failure: %#v", executed)
+	}
+}
+
+func TestExecuteAlterStatementsHonorsCanceledContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	called := false
+	completed, failed, err := executeAlterStatements(ctx, []string{"ALTER 1"}, func(context.Context, string) error {
+		called = true
+		return nil
+	})
+	if completed != 0 || failed != "ALTER 1" || !errors.Is(err, context.Canceled) || called {
+		t.Fatalf("unexpected canceled result: completed=%d failed=%q err=%v called=%v", completed, failed, err, called)
+	}
+}
+
+func TestExecuteAlterStatementsCompletesInOrder(t *testing.T) {
+	statements := []string{"ALTER 1", "ALTER 2"}
+	var executed []string
+	completed, failed, err := executeAlterStatements(context.Background(), statements, func(_ context.Context, statement string) error {
+		executed = append(executed, statement)
+		return nil
+	})
+	if completed != 2 || failed != "" || err != nil || !reflect.DeepEqual(executed, statements) {
+		t.Fatalf("unexpected success: completed=%d failed=%q err=%v executed=%#v", completed, failed, err, executed)
+	}
+}
