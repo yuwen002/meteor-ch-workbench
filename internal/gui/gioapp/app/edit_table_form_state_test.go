@@ -84,3 +84,18 @@ func TestEditTableFormRejectsAfterMissingOrDroppedColumn(t *testing.T) {
 		t.Fatalf("AFTER 指向已删除字段应被拒绝，err=%v", err)
 	}
 }
+
+func TestEditTableFormRejectsEmptyTypeAndRenameCollision(t *testing.T) {
+	form := editTableFormState{}
+	form.load("db", "events", []metadataapp.Column{{Name:"id",Type:"UInt64"},{Name:"name",Type:"String"}})
+	form.columns[0].name.SetText("renamed")
+	form.columns[0].typ.SetText("")
+	if _, err := form.changes(); err == nil || !strings.Contains(err.Error(), "类型不能为空") {
+		t.Fatalf("字段类型为空应被拒绝，err=%v", err)
+	}
+	form.columns[0].typ.SetText("UInt64")
+	form.columns[0].name.SetText("name")
+	if _, err := form.changes(); err == nil || !strings.Contains(err.Error(), "字段冲突") {
+		t.Fatalf("重命名冲突应被拒绝，err=%v", err)
+	}
+}
