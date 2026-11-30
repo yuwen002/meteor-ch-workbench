@@ -19,6 +19,8 @@ type Column struct {
 	Comment string
 	IsPrimary bool
 	HasDefault bool
+	DefaultKind string
+	DefaultExpression string
 }
 
 type TableDetails struct {
