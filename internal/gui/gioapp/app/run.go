@@ -97,6 +97,7 @@ type connectionCheck struct {
 }
 
 type editTableApplyResult struct {
+	connectionID string
 	database string
 	table string
 	statements []string
@@ -247,6 +248,7 @@ type workspace struct {
 	savedSQLListSeq   uint64
 	objectResults     chan objectsResult
 	schemaResults     chan schemaResult
+	editTableApplyResults chan editTableApplyResult
 	queryResults      chan queryEvent
 	queryEditor       widget.Editor
 	sqlWorkspace      *workspaceui.Tabs
@@ -466,6 +468,7 @@ func (s *workspace) drainResults() {
 			form := &s.editTableForm
 			form.applying = false
 			if result.err != nil {
+				form.confirmApply = false
 				form.error = fmt.Sprintf("应用失败（已成功执行 %d/%d 条）。失败语句：%s；原因：%v。已成功执行的 DDL 不会自动回滚。", result.completed, len(result.statements), result.failedStatement, result.err)
 				s.queryStatus = "表结构变更失败；请根据错误检查已执行语句"
 			} else {
@@ -473,7 +476,7 @@ func (s *workspace) drainResults() {
 				form.open = true
 				form.error = fmt.Sprintf("已成功应用 %d 条 ALTER 语句，表结构已重新读取。", result.completed)
 				s.queryStatus = "表结构已更新"
-				if s.selectedDatabase == result.database {
+				if s.selectedID == result.connectionID && s.selectedDatabase == result.database {
 					s.selectDatabase(result.database)
 				}
 			}
