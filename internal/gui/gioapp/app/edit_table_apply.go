@@ -77,7 +77,7 @@ func (s *workspace) applyEditTableChanges() {
 			}, nil, nil)
 			return err
 		})
-		result := editTableApplyResult{database: database, table: table, statements: statements, completed: completed, failedStatement: failed, err: execErr}
+		result := editTableApplyResult{connectionID: connectionID, database: database, table: table, statements: statements, completed: completed, failedStatement: failed, err: execErr}
 		if execErr == nil {
 			result.columns, result.err = s.services.Metadata.GetTableSchema(ctx, connectionID, database, table)
 			if result.err == nil {
