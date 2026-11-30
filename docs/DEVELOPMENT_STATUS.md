@@ -514,3 +514,11 @@ Meteor CH Workbench 正在从旧 Wails / Vue 实现全量重写为 Go + Gio 原�
 - 下一步：先验证本轮 CI；随后完善窄窗口字段行布局和 ClickHouse 引擎 / 类型选择体验，再进入可视化编辑表结构（DESCRIBE 加载、差异编辑、ALTER 预览与确认执行）。
 
 - [x] 本轮继续增加字段行的窄窗口布局，避免四个编辑器和三个操作按钮在小尺寸窗口内横向挤压。
+
+## 2026-11-30：补齐编辑表结构所需的字段默认值元数据
+
+- [x] 扩展应用层 `metadata.Column`，新增 `DefaultKind` 与 `DefaultExpression`，同时保留原有 `HasDefault`，避免破坏现有调用方。
+- [x] ClickHouse 元数据读取器从 `system.columns` 读取的默认值类型和表达式不再丢弃，完整传递给 GUI 层；可区分 DEFAULT、MATERIALIZED、ALIAS 等定义类型及其表达式。
+- [x] 扩展元数据读取器测试，验证普通字段无默认值、默认值字段的类型和表达式均被正确保留。
+- [ ] 可视化编辑表结构表单尚未迁入；下一步基于该元数据实现字段加载、修改 / 重命名 / 新增 / 删除、ALTER 预览和执行前确认。
+- [ ] 本轮提交的 Linux / Windows CI 尚待验证；未执行本地 gofmt、go test、go vet、build，也未进行真实桌面 GUI 验收。
