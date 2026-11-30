@@ -69,6 +69,7 @@ func (s *workspace) contextActions() []contextAction {
 			{"预览对象", func(gtx layout.Context) { s.explorerSelection.SetSelectedObject(menu.database + "." + menu.object); s.loadTableSchema(menu.object); s.contextMenu.open = false }},
 			{"生成 SELECT", func(gtx layout.Context) { s.queryEditor.SetText("SELECT *\nFROM " + qualified + "\nLIMIT 100;"); s.contextMenu.open = false }},
 			{"查看 DDL", func(gtx layout.Context) { s.queryEditor.SetText("SHOW CREATE TABLE " + qualified + ";"); s.contextMenu.open = false }},
+			{"编辑表结构", func(gtx layout.Context) { s.openEditTableForm(menu.database, menu.object); s.contextMenu.open = false }},
 			{"生成 ALTER 模板", func(gtx layout.Context) { statements, err := buildAlterTableSQL(menu.database, menu.object, []tableColumnChange{{Action: "add", Column: "column_name", NewType: "String"}}); if err != nil { s.queryStatus = "生成 ALTER SQL 失败：" + err.Error() } else { s.queryEditor.SetText("-- 请检查列名与类型后再执行\n" + strings.Join(statements, ";\n") + ";"); s.queryStatus = "已生成 ALTER SQL 模板，可修改后执行" }; s.contextMenu.open = false }},
 			{"生成 DROP SQL", func(gtx layout.Context) { s.queryEditor.SetText("-- 请确认对象后再执行删除\nDROP TABLE IF EXISTS " + qualified + ";"); s.contextMenu.open = false }},
 			{"复制完整名称", func(gtx layout.Context) { s.copyText(gtx, menu.database+"."+menu.object); s.contextMenu.open = false }},
