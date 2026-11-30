@@ -104,6 +104,8 @@ func (r *MetadataReader) GetTableSchema(ctx context.Context, item connection.Con
 			return nil, fmt.Errorf("读取字段定义: %w", err)
 		}
 		column.HasDefault = defaultKind != "" || defaultExpression != ""
+		column.DefaultKind = defaultKind
+		column.DefaultExpression = defaultExpression
 		column.IsPrimary = metadataTruthy(isPrimary)
 		result = append(result, column)
 	}
