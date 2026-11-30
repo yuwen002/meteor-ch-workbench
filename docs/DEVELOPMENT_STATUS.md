@@ -498,7 +498,7 @@ Meteor CH Workbench 正在从旧 Wails / Vue 实现全量重写为 Go + Gio 原�
 - [x] 字段列表提供上移 / 下移操作，生成 DDL 时按调整后的字段顺序输出；移动时保留该字段的编辑器值与控件状态。
 - [ ] 引擎和类型当前为可编辑文本输入，尚未提供可搜索的预设选择器。
 - [x] 字段列表使用 Gio `material.List` 独立滚动区域，字段较多时不再挤压 SQL 预览和底部操作区。
-- [ ] 小屏 / 极窄窗口下字段行横向空间仍需优化，当前尚未完成响应式列编辑布局。
+- [x] 字段行增加窄窗口响应式布局：宽度不足时改为上下分组的两列编辑，排序 / 删除操作独立占一行。
 - [ ] 尚未进行本地 gofmt / go test / go vet / build 或真实桌面交互验收；本轮代码提交后的 CI 结果待最新 head 检查。
 - 本轮新增 `create_table_view.go`，并修改 `run.go`、`context_menu.go` 接入表单状态和弹窗。
 - 最新前置基线 `5fd234a` 对应 CI Run [46272410950](https://github.com/yuwen002/meteor-ch-workbench/actions/runs/46272410950) 已通过 Linux / Windows 检查；本轮提交产生新 head 后必须重新以新 SHA 验证。
@@ -512,3 +512,5 @@ Meteor CH Workbench 正在从旧 Wails / Vue 实现全量重写为 Go + Gio 原�
 - [x] 新增字段移动测试，覆盖向前 / 向后移动、编辑值保留和越界索引不改变原列表。
 - [ ] 最新提交的 CI 尚待验证；本轮没有本地执行 gofmt / go test / go vet / build，也没有真实桌面验收。
 - 下一步：先验证本轮 CI；随后完善窄窗口字段行布局和 ClickHouse 引擎 / 类型选择体验，再进入可视化编辑表结构（DESCRIBE 加载、差异编辑、ALTER 预览与确认执行）。
+
+- [x] 本轮继续增加字段行的窄窗口布局，避免四个编辑器和三个操作按钮在小尺寸窗口内横向挤压。
