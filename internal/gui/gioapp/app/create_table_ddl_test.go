@@ -76,3 +76,52 @@ func TestBuildCreateTableSQLRejectsInvalidDefinitions(t *testing.T) {
 		})
 	}
 }
+
+func TestMoveCreateTableColumn(t *testing.T) {
+	columns := []createTableColumnInput{
+		{}, {}, {},
+	}
+	columns[0].name.SetText("id")
+	columns[0].typ.SetText("UInt64")
+	columns[0].comment.SetText("primary key")
+	columns[1].name.SetText("created_at")
+	columns[1].typ.SetText("DateTime")
+	columns[1].defaultValue.SetText("now()")
+	columns[2].name.SetText("payload")
+	columns[2].typ.SetText("String")
+
+	moved := moveCreateTableColumn(columns, 0, 2)
+	if got := moved[2].name.Text(); got != "id" {
+		t.Fatalf("last column name = %q, want id", got)
+	}
+	if got := moved[2].comment.Text(); got != "primary key" {
+		t.Fatalf("moved column comment = %q, want preserved value", got)
+	}
+	if got := moved[0].name.Text(); got != "created_at" {
+		t.Fatalf("first column after move = %q, want created_at", got)
+	}
+	if got := moved[0].defaultValue.Text(); got != "now()" {
+		t.Fatalf("moved neighbor default = %q, want preserved value", got)
+	}
+
+	moved = moveCreateTableColumn(moved, 2, 0)
+	if got := moved[0].name.Text(); got != "id" {
+		t.Fatalf("first column after moving back = %q, want id", got)
+	}
+	if got := moved[0].typ.Text(); got != "UInt64" {
+		t.Fatalf("moved column type = %q, want UInt64", got)
+	}
+}
+
+func TestMoveCreateTableColumnIgnoresInvalidIndexes(t *testing.T) {
+	columns := []createTableColumnInput{{}, {}}
+	if got := moveCreateTableColumn(columns, -1, 1); len(got) != 2 || &got[0] != &columns[0] {
+		t.Fatal("invalid source index should leave slice unchanged")
+	}
+	if got := moveCreateTableColumn(columns, 0, 2); &got[0] != &columns[0] {
+		t.Fatal("invalid destination index should leave slice unchanged")
+	}
+	if got := moveCreateTableColumn(columns, 1, 1); &got[0] != &columns[0] {
+		t.Fatal("same source and destination should leave slice unchanged")
+	}
+}
