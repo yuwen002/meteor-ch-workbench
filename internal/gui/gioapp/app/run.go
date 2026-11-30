@@ -252,6 +252,7 @@ type workspace struct {
 	databaseRightClicks map[string]*rightClickTag
 	objectRightClicks map[string]*rightClickTag
 	contextMenu contextMenuState
+	createTableForm createTableFormState
 	hiddenResultColumns map[int]bool
 	selectedQueryCell *queryCellSelection
 	queryDetailClose  widget.Clickable
@@ -597,6 +598,10 @@ func (s *workspace) layout(gtx layout.Context) layout.Dimensions {
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			if !s.settingsVisible { return layout.Dimensions{} }
 			return s.layoutSettingsPanel(gtx)
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			if !s.createTableForm.open { return layout.Dimensions{} }
+			return s.layoutCreateTableForm(gtx)
 		}),
 	)
 }
