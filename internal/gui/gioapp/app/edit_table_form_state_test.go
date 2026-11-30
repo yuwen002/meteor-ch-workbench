@@ -18,7 +18,7 @@ func TestEditTableFormBuildsChangesFromSnapshot(t *testing.T) {
 	form.columns[1].defaultValue.SetText("today()")
 	form.columns[1].comment.SetText("")
 	form.columns[2].drop = true
-	form.addColumn()
+	form.appendColumn()
 	form.added[0].name.SetText("source")
 	form.added[0].typ.SetText("LowCardinality(String)")
 	form.added[0].defaultValue.SetText("'api'")
@@ -54,7 +54,7 @@ func TestEditTableFormRejectsDuplicateNames(t *testing.T) {
 func TestEditTableFormRequiresNamesForAddedColumns(t *testing.T) {
 	form := editTableFormState{}
 	form.load("db", "events", []metadataapp.Column{{Name:"id",Type:"UInt64"}})
-	form.addColumn()
+	form.appendColumn()
 	_, err := form.changes()
 	if err == nil || !strings.Contains(err.Error(), "新增字段") {
 		t.Fatalf("新增字段缺少名称应被拒绝，err=%v", err)
