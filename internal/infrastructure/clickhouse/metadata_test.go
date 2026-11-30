@@ -86,7 +86,7 @@ func TestMetadataReaderGetsSchemaByColumnName(t *testing.T) {
 	reader,pools:=newMetadataReader(t); defer pools.Close()
 	got,err:=reader.GetTableSchema(context.Background(),metadataConnection(),"analytics","events")
 	if err!=nil {t.Fatal(err)}
-	if len(got)!=2 || got[0].Name!="id" || got[0].Type!="UInt64" || !got[0].IsPrimary || !got[1].HasDefault {t.Fatalf("字段结构=%+v",got)}
+	if len(got)!=2 || got[0].Name!="id" || got[0].Type!="UInt64" || !got[0].IsPrimary || got[0].HasDefault || got[1].DefaultKind!="DEFAULT" || got[1].DefaultExpression!="now()" || !got[1].HasDefault {t.Fatalf("字段结构或默认值定义=%+v",got)}
 	if !strings.Contains(metadataLastQuery, "system.columns") {
 		t.Fatalf("字段结构应从 system.columns 读取: %s", metadataLastQuery)
 	}
