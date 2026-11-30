@@ -2,6 +2,7 @@ package app
 
 import (
 	"strings"
+	"image"
 
 	"gioui.org/layout"
 	"gioui.org/unit"
@@ -167,7 +168,8 @@ func (s *workspace) layoutCreateTableForm(gtx layout.Context) layout.Dimensions 
 		maxW, maxH := gtx.Dp(unit.Dp(1040)), gtx.Dp(unit.Dp(720))
 		if maxW > gtx.Constraints.Max.X-24 { maxW = gtx.Constraints.Max.X-24 }
 		if maxH > gtx.Constraints.Max.Y-24 { maxH = gtx.Constraints.Max.Y-24 }
-		gtx.Constraints.Min = gtx.Constraints.Max = image.Pt(maxW, maxH)
+		gtx.Constraints.Min = image.Pt(maxW, maxH)
+		gtx.Constraints.Max = image.Pt(maxW, maxH)
 		return s.card(gtx, func(gtx layout.Context) layout.Dimensions {
 			return layout.Inset{Top: unit.Dp(16), Bottom: unit.Dp(16), Left: unit.Dp(18), Right: unit.Dp(18)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 				return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
