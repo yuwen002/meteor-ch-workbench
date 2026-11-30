@@ -124,6 +124,11 @@ func (f *editTableFormState) changes() ([]tableColumnChange, error) {
 			change.First = true
 		} else {
 			change.After = strings.TrimSpace(column.after.Text())
+			if change.After != "" {
+				if _, exists := seen[change.After]; !exists {
+					return nil, fmt.Errorf("新增字段 %s 的 AFTER 目标不存在或已被删除：%s", name, change.After)
+				}
+			}
 		}
 		changes = append(changes, change)
 	}
