@@ -54,7 +54,7 @@ func (f *editTableFormState) appendColumn() {
 	var column editTableNewColumnInput
 	column.typ.SetText("String")
 	if len(f.columns) > 0 {
-		column.after.SetText(f.columns[len(f.columns)-1].original.Name)
+		column.after.SetText(f.columns[len(f.columns)-1].name.Text())
 	}
 	f.added = append(f.added, column)
 }
@@ -62,6 +62,8 @@ func (f *editTableFormState) appendColumn() {
 func (f *editTableFormState) changes() ([]tableColumnChange, error) {
 	changes := make([]tableColumnChange, 0, len(f.columns)+len(f.added))
 	seen := make(map[string]struct{}, len(f.columns)+len(f.added))
+	originalNames := make(map[string]struct{}, len(f.columns))
+	for _, column := range f.columns { originalNames[column.original.Name] = struct{}{} }
 	for index, column := range f.columns {
 		originalName := column.original.Name
 		name := strings.TrimSpace(column.name.Text())
@@ -75,11 +77,17 @@ func (f *editTableFormState) changes() ([]tableColumnChange, error) {
 		if _, exists := seen[name]; exists {
 			return nil, fmt.Errorf("字段名重复：%s", name)
 		}
+		if name != originalName {
+			if _, reserved := originalNames[name]; reserved {
+				return nil, fmt.Errorf("新列名 %s 与其他现有字段冲突；请先避免字段重命名冲突", name)
+			}
+		}
 		seen[name] = struct{}{}
 		if name != originalName {
 			changes = append(changes, tableColumnChange{Action: "rename", Column: originalName, NewName: name})
 		}
 		newType := strings.TrimSpace(column.typ.Text())
+		if newType == "" { return nil, fmt.Errorf("字段 %s 的类型不能为空", originalName) }
 		newDefault := strings.TrimSpace(column.defaultValue.Text())
 		newComment := column.comment.Text()
 		change := tableColumnChange{Action: "modify", Column: name}
