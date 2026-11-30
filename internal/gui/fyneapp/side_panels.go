@@ -1,4 +1,4 @@
-﻿package fyneapp
+package fyneapp
 
 import (
 	"fmt"
@@ -11,14 +11,14 @@ import (
 )
 
 type SidePanels struct {
-	window    fyne.Window
-	editor    *widget.Entry
-	appTabs   *container.AppTabs
+	window  fyne.Window
+	editor  *sqlEditor
+	appTabs *container.AppTabs
 
 	mainWindow *MainWindow
 }
 
-func NewSidePanels(w fyne.Window, editor *widget.Entry, mw *MainWindow) *SidePanels {
+func NewSidePanels(w fyne.Window, editor *sqlEditor, mw *MainWindow) *SidePanels {
 	sp := &SidePanels{window: w, editor: editor, mainWindow: mw}
 	sp.appTabs = container.NewAppTabs(
 		container.NewTabItem("连接", sp.buildConnectionPanel()),
@@ -38,12 +38,13 @@ func (sp *SidePanels) buildConnectionPanel() fyne.CanvasObject {
 		widget.NewLabelWithStyle("连接", fyne.TextAlignLeading, fyne.TextStyle{Bold: true}),
 		container.NewHBox(
 			widget.NewButton("+ 连接", sp.mainWindow.onNewConnection),
-			widget.NewButton("+ 文件夹", sp.mainWindow.connDialog.showNewFolder),
+			widget.NewButton("+ 分组", sp.mainWindow.connDialog.showNewFolder),
+			widget.NewButton("⟳ 刷新", sp.mainWindow.onRefreshSidebar),
 		),
 	)
 	return container.NewBorder(
 		header, nil, nil, nil,
-		container.NewScroll(sp.mainWindow.sidebarWrapper),
+		sp.mainWindow.sidebarScroll,
 	)
 }
 

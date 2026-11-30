@@ -3,12 +3,14 @@
 package config
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 )
 
@@ -42,10 +44,10 @@ func (c *Connection) GenID() {
 	c.ID = hex.EncodeToString(b)
 }
 
-// sanitizeOrphanFolders 清理 folder_id 指向不存在文件夹的连接，将其 FolderID 清空。
-// 旧版 Wails 前端可能残留已删除文件夹的 ID，导致这些连接在 Tree 中不可见。
-// 返回值表示是否有连接被修改。
-func sanitizeOrphanFolders(df *DataFile) bool {
+// rebuildOrphanFolders 扫描所有 connection 的 FolderID，若指向的 folder 不存在，
+// 自动创建占位文件夹以保留旧版 Wails 的分组关系。
+// 这比清空 folder_id 更保守——分组关系不会在升级后丢失。
+func rebuildOrphanFolders(df *DataFile) bool {
 	changed := false
 	exists := make(map[string]struct{}, len(df.Folders))
 	for _, f := range df.Folders {
@@ -53,12 +55,16 @@ func sanitizeOrphanFolders(df *DataFile) bool {
 			exists[f.ID] = struct{}{}
 		}
 	}
-	for i := range df.Connections {
-		if df.Connections[i].FolderID == "" {
+	for _, c := range df.Connections {
+		if c.FolderID == "" {
 			continue
 		}
-		if _, ok := exists[df.Connections[i].FolderID]; !ok {
-			df.Connections[i].FolderID = ""
+		if _, ok := exists[c.FolderID]; !ok {
+			df.Folders = append(df.Folders, Folder{
+				ID:   c.FolderID,
+				Name: "分组（未命名）",
+			})
+			exists[c.FolderID] = struct{}{}
 			changed = true
 		}
 	}
@@ -151,6 +157,7 @@ func (m *Manager) ExportData() (string, error) {
 // 导入前会校验 JSON 格式，并对缺失 ID 的条目自动生成 ID、对缺失 protocol 的连接做归一化，
 // 避免导入后出现无法使用的配置。空字段（folders/connections）按空列表处理。
 func (m *Manager) ImportData(raw string) error {
+	raw = strings.TrimPrefix(raw, "\xEF\xBB\xBF")
 	var df DataFile
 	if err := json.Unmarshal([]byte(raw), &df); err != nil {
 		return errors.New("invalid config file: " + err.Error())
@@ -172,7 +179,7 @@ func (m *Manager) ImportData(raw string) error {
 		}
 		df.Connections[i].Normalize()
 	}
-	sanitizeOrphanFolders(&df)
+	rebuildOrphanFolders(&df)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.data = df
@@ -196,6 +203,7 @@ func (m *Manager) LoadAll() (*DataFile, error) {
 	if len(data) == 0 {
 		return &m.data, nil
 	}
+	data = bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF})
 	var df DataFile
 	if err := json.Unmarshal(data, &df); err != nil {
 		return nil, err
@@ -214,7 +222,7 @@ func (m *Manager) LoadAll() (*DataFile, error) {
 			changed = true
 		}
 	}
-	if sanitizeOrphanFolders(&m.data) {
+	if rebuildOrphanFolders(&m.data) {
 		changed = true
 	}
 	if changed {

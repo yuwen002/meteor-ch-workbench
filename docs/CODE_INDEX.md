@@ -36,7 +36,7 @@ meteor-ch-workbench/
 │           ├── result_table.go      Table 包装器：BaseWidget + TableWithHeaders + filteredRows 搜索过滤 + SecondaryTappable 右键菜单
 │           ├── result_export.go     ShowFileSave 对话框 + ExportResultTo 直写
 │           ├── connection_dialog.go 连接新建/编辑/删除/测试对话框 + 文件夹新建/编辑对话框
-│           ├── tree_wrapper.go      Tree 右键包装器：嵌入 widget.BaseWidget + widget.Tree，实现 SecondaryTappable 捕获右键/长按
+│           ├── tree_wrapper.go      Tree 节点自定义控件：treeNodeWidget（文本/选中/拖拽/单击/双击） + sidebarScroll（持有 Tree 实例实现懒加载替换）
 │           ├── side_panels.go       侧边栏四 Tab：连接 / 历史 / 收藏 / 配置
 │           ├── tabs.go              QueryTab 结构体 + 持久化序列化/反序列化 + looksLikeSelect + appendLimitOffset 辅助
 │           └── app_state.go         Backend() 全局 App 单例 + Shutdown()
@@ -75,9 +75,32 @@ main.go
 - **onExplain**：检测并去重 SQL 中已有 EXPLAIN 前缀
 - **onToggleAutoRefresh**：`time.Ticker` + `refreshStop channel` 优雅停止 + `fyne.Do` 回 UI
 - **onCellEdit / guessTargetTable**：点击单元格 → Dialog 生成 ALTER UPDATE（三种值类型）+ 从 SQL 的 FROM 自动猜表名
-- **表操作**：点击 Tree 的 tbl/view 节点 → ConfirmDialog 选择 SELECT 或 DESCRIBE
+- **表操作**：双击 Tree 的 tbl/view 节点 → `onTableDoubleClick` 填充 `SELECT * LIMIT 100` 并直接执行；单击只选中
+- **连接状态**：`connStates` 映射 + `setConnState/connState` + `refreshConnNode`（遍历已注册节点重绘，不重建整棵树）驱动节点左侧状态圆点（灰/黄/绿/红，`connColor*`）；`onConnectConn/onReconnectConn` 统一经 `OpenBranch → onBranchOpened` 触发元数据懒加载，重连时先 `Disconnect` + 清缓存 + `CloseBranch` 再展开
 
-关键结构体：`MainWindow`（持有 sidebar/sidebarWrapper/lastSelectedNode/editor/resultTable/appTabs/tabs/connections/folders/dbCache/pageSize/pageOffset/autoRefresh/refreshStop）
+关键结构体：`MainWindow`（持有 sidebar/sidebarScroll/lastSelectedNode/editor/resultTable/appTabs/tabs/connections/folders/dbCache/connStates/pageSize/pageOffset/autoRefresh/refreshStop）
+
+`editor` 字段类型为 `*sqlEditor`（见 `sql_editor.go`）；`knownTables()` / `knownColumns()` 为自动补全提供表名与结果集字段候选；`completionShortcut`（Ctrl/Cmd+Space）注册到 Canvas 触发补全。
+
+### sql_editor.go (~9 KB)
+SQL 编辑器「双层」实现：
+- `sqlEditor` 嵌入 `*widget.Entry`（真实输入层）+ 内嵌 `view *sqlCodeView`（只读 RichText 着色层），`EditorObject()` 返回 `container.NewScroll(container.NewStack(view, Entry))`
+- `Theme()` 覆写为 `transparentEntryTheme`：把 `Foreground` / `PlaceHolder` / `InputBackground` 置为全透明，使 Entry 只保留光标与选区，文字由下层 RichText 显示；构造时需 `ExtendBaseWidget(e)` 才能让覆写生效
+- Entry 与 RichText 均 `Wrapping = TextWrapOff`，由外层 `container.Scroll` 统一滚动，保证两层行高一致、不产生错位
+- `refreshView()`：`tokenizeSQL` + `buildSQLSegments` 重新生成着色段；超过 3000 行或 3 万 token 降级为单段纯文本
+- `TriggerCompletion()` / `showCompletion()` / `insertCompletion()`：Tab 或 Ctrl/Cmd+Space 唤出 `widget.PopUp` + `widget.List` 补全浮层，候选来自 `sqlCompletionCandidates`（字段 > 表 > 关键字 > 函数 > 类型）
+- `TypedKey` 拦截 Tab：浮层已显示时插入首项，否则触发补全；`TypedRune` 输入空格时收起浮层
+
+### sql_highlight.go (~9 KB)
+SQL 词法分析与高亮/补全的纯逻辑层（无 UI 依赖，可单测）：
+- `tokenizeSQL`：rune 级词法分析，识别 `--` / `#` / `/* */` 注释、单双引号与反引号字符串、数字、标识符
+- `classifySQLWord`：二分查找把单词归类为关键字 / 函数 / 类型 / 标识符（列表大小写不敏感，`init` 中预排序）
+- `sqlKeywordList` / `sqlFuncList` / `sqlTypeList`：内置 ClickHouse 关键字、常用函数、数据类型清单
+- `sqlHighlightStyle` / `buildSQLSegments`：每类 token 映射到不同 `RichTextStyle`（颜色名 + 粗体）
+- `sqlHighlightPalette` + `sqlHighlightTheme`：为自定义颜色名（`sqlKeyword` 等）提供实际颜色值；`sqlCodeView.Theme()` 返回该主题以让 RichText 取到颜色
+- `sqlCompletionCandidates`：前缀过滤 + 去重 + 按类别优先级稳定排序；`completionItem{Label, Detail}`
+- `wordPrefixAt` / `isCompletionRune` / `sqlRowColFromTextPos` / `sqlDefaultStyle` 等辅助函数
+- 单测：`sql_highlight_test.go`（表驱动，覆盖空串 / 注释 / 字符串 / 数字 / 判类边界 / 往返拼接 / 补全优先级 / 前缀解析 / 行列换算）
 
 ### result_table.go (~8 KB)
 Table 包装器，嵌入 `widget.BaseWidget` + `*widget.Table`，同时实现 `fyne.SecondaryTappable`：
@@ -91,11 +114,18 @@ Table 包装器，嵌入 `widget.BaseWidget` + `*widget.Table`，同时实现 `f
 - 辅助函数：`cellToString` / `sqlLiteral` / `buildInsertSQL` / `rowToTSV`
 
 ### tree_wrapper.go (0.9 KB)
-Tree 右键包装器，绕过 Fyne Tree 无公开选中 API 的限制：
-- 嵌入 `widget.BaseWidget` + `*widget.Tree`，实现 `fyne.SecondaryTappable` 接口
-- `TappedSecondary(*fyne.PointEvent)` 捕获右键/长按 → 调 `onRightClick` 回调（传入缓存的选中节点 ID + 绝对坐标）
-- `getNodeID func() TreeNodeID` 闭包从 MainWindow 取 `lastSelectedNode`
-- `CreateRenderer` / `MinSize` 透传给内部 Tree
+Tree 节点自定义控件，绕过 Fyne Tree 无公开选中 API / 节点定制能力受限的问题：
+- `treeNodeWidget`：嵌入 `widget.BaseWidget`，`label` + 左侧状态圆点（`canvas.Circle`，`SetStatusDot` 控制颜色/显隐，连接节点用灰/黄/绿/红）+ 正在加载提示
+  - `onTapped → update`（单击：记录选中 + db/conn 节点 ToggleBranch / tbl/view 仅选中）
+  - `onDoubleTapped`（双击：仅 tbl/view，350ms 窗口判定 `isDoubleTapNode`，双击状态随 `SetNodeID` 复位）
+  - `TappedSecondary`（右键）→ `onRightClick`
+  - `Dragged/DragEnd → onDropped`：文件夹列表拖拽排序 + 拖到文件夹
+- `sidebarScroll`：持有 `*widget.Tree` 实例，`ReplaceTree` 支持「点库名点不开」场景下整体替换 + 保持展开状态
+
+### tree_wrapper_test.go
+表驱动单测：
+- `TestIsDoubleTapNode`：tbl/view 参与双击判定，conn/db/未知节点不参与
+- `TestTreeNodeDoubleTap`：双击只触发一次双击回调；超过 350ms 窗口不算双击；`SetNodeID` 切换节点复位双击状态；连接节点单击立即响应
 
 ### result_export.go (2.2 KB)
 结果集导出对话框：

@@ -48,7 +48,8 @@ Wails v3
 ## 后端文件（Go）
 
 ```
-main.go                            入口，注册 App Service
+main.go                            入口，注册 App Service；initialWindowSize() 按主显示器工作区 85% 自适应窗口；SetIcon(appIcon)
+icon.go                            内嵌 SVG 应用图标（fyne.NewStaticResource），供窗口 SetIcon 使用
 app.go                            43 个方法（含 2 个生命周期回调）→ 前端可调用
 internal/clickhouse/service.go    Query / Exec / GetDatabases / GetTables / GetViews / GetTableSchema / GetClusters / TestConnection
 internal/clickhouse/export.go     结果集导出注册表（csv / json / markdown）+ QueryResult 行数上限 50000

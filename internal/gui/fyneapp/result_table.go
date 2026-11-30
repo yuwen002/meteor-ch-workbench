@@ -11,8 +11,8 @@ import (
 )
 
 type ResultTable struct {
-	widget.BaseWidget
 	table      *widget.Table
+	shell      *resultTableShell
 	result     *clickhouse.QueryResult
 	onCellEdit func(col, row int)
 	onRightClick func(col, row int, pos fyne.Position)
@@ -102,19 +102,61 @@ func NewResultTable() *ResultTable {
 	rt.table.ShowHeaderColumn = true
 	rt.table.HideSeparators = false
 
-	rt.ExtendBaseWidget(rt)
 	return rt
 }
 
-func (rt *ResultTable) Widget() fyne.CanvasObject { return rt }
-
-func (rt *ResultTable) CreateRenderer() fyne.WidgetRenderer {
-	return rt.table.CreateRenderer()
+func (rt *ResultTable) Widget() fyne.CanvasObject {
+	if rt.shell == nil {
+		rt.shell = &resultTableShell{table: rt.table, owner: rt}
+		rt.shell.ExtendBaseWidget(rt.shell)
+	}
+	return rt.shell
 }
 
-func (rt *ResultTable) MinSize() fyne.Size {
-	return rt.table.MinSize()
+type resultTableShell struct {
+	widget.BaseWidget
+	table *widget.Table
+	owner *ResultTable
 }
+
+func (s *resultTableShell) CreateRenderer() fyne.WidgetRenderer {
+	return &resultTableShellRenderer{shell: s}
+}
+
+func (s *resultTableShell) TappedSecondary(e *fyne.PointEvent) {
+	rt := s.owner
+	if rt.result == nil || rt.lastRow < 0 || rt.lastCol < 0 {
+		return
+	}
+	if rt.lastRow >= len(rt.result.Rows) || rt.lastCol >= len(rt.result.Columns) {
+		return
+	}
+	if rt.onRightClick != nil {
+		rt.onRightClick(rt.lastCol, rt.lastRow, e.AbsolutePosition)
+	}
+}
+
+type resultTableShellRenderer struct {
+	shell *resultTableShell
+}
+
+func (r *resultTableShellRenderer) Layout(size fyne.Size) {
+	r.shell.table.Resize(size)
+}
+
+func (r *resultTableShellRenderer) MinSize() fyne.Size {
+	return r.shell.table.MinSize()
+}
+
+func (r *resultTableShellRenderer) Refresh() {
+	r.shell.table.Refresh()
+}
+
+func (r *resultTableShellRenderer) Objects() []fyne.CanvasObject {
+	return []fyne.CanvasObject{r.shell.table}
+}
+
+func (r *resultTableShellRenderer) Destroy() {}
 
 func (rt *ResultTable) SetResult(result *clickhouse.QueryResult) {
 	rt.result = result
@@ -161,18 +203,6 @@ func (rt *ResultTable) OnCellEdit(fn func(col, row int)) {
 
 func (rt *ResultTable) SetOnRightClick(fn func(col, row int, pos fyne.Position)) {
 	rt.onRightClick = fn
-}
-
-func (rt *ResultTable) TappedSecondary(e *fyne.PointEvent) {
-	if rt.result == nil || rt.lastRow < 0 || rt.lastCol < 0 {
-		return
-	}
-	if rt.lastRow >= len(rt.result.Rows) || rt.lastCol >= len(rt.result.Columns) {
-		return
-	}
-	if rt.onRightClick != nil {
-		rt.onRightClick(rt.lastCol, rt.lastRow, e.Position)
-	}
 }
 
 func (rt *ResultTable) SetSearch(text string) {

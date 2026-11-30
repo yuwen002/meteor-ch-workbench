@@ -66,7 +66,7 @@ func (cd *ConnectionDialog) showEditFolder(folderID string) {
 		}
 	}
 	if existing == nil {
-		dialog.ShowError(fmt.Errorf("文件夹不存在: %s", folderID), cd.window)
+		dialog.ShowError(fmt.Errorf("分组不存在: %s", folderID), cd.window)
 		return
 	}
 
@@ -74,9 +74,9 @@ func (cd *ConnectionDialog) showEditFolder(folderID string) {
 	name.SetText(existing.Name)
 
 	formItems := []*widget.FormItem{
-		{Text: "文件夹名称", Widget: name},
+		{Text: "分组名称", Widget: name},
 	}
-	dlg := dialog.NewForm("编辑文件夹", "保存", "取消", formItems, func(ok bool) {
+	dlg := dialog.NewForm("编辑分组", "保存", "取消", formItems, func(ok bool) {
 		if !ok {
 			return
 		}
@@ -142,7 +142,7 @@ func (cd *ConnectionDialog) buildEditDialog(connID string, existing *config.Conn
 
 	formItems := []*widget.FormItem{
 		{Text: "连接名称", Widget: name},
-		{Text: "所属文件夹", Widget: folderSelect},
+		{Text: "所属分组", Widget: folderSelect},
 		{Text: "主机", Widget: host},
 		{Text: "端口", Widget: port},
 		{Text: "用户名", Widget: user},
@@ -263,9 +263,9 @@ func (cd *ConnectionDialog) showNewFolder() {
 	name := widget.NewEntry()
 
 	items := []*widget.FormItem{
-		{Text: "文件夹名称", Widget: name},
+		{Text: "分组名称", Widget: name},
 	}
-	dlg := dialog.NewForm("新建文件夹", "创建", "取消", items, func(ok bool) {
+	dlg := dialog.NewForm("新建分组", "创建", "取消", items, func(ok bool) {
 		if !ok {
 			return
 		}
