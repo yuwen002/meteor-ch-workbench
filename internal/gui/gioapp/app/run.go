@@ -253,6 +253,7 @@ type workspace struct {
 	objectRightClicks map[string]*rightClickTag
 	contextMenu contextMenuState
 	createTableForm createTableFormState
+	editTableForm editTableFormState
 	hiddenResultColumns map[int]bool
 	selectedQueryCell *queryCellSelection
 	queryDetailClose  widget.Clickable
@@ -565,6 +566,9 @@ func (s *workspace) drainResults() {
 				continue
 			}
 			s.explorerSelection.SetSchema(result.columns, result.details)
+			if s.editTableForm.open && s.editTableForm.database == result.database && s.editTableForm.table == result.table && s.editTableForm.loading {
+				s.editTableForm.load(result.database, result.table, result.columns)
+			}
 			s.status = fmt.Sprintf("%s · %d 个字段", result.table, len(result.columns))
 		default:
 			return
@@ -602,6 +606,10 @@ func (s *workspace) layout(gtx layout.Context) layout.Dimensions {
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
 			if !s.createTableForm.open { return layout.Dimensions{} }
 			return s.layoutCreateTableForm(gtx)
+		}),
+		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
+			if !s.editTableForm.open { return layout.Dimensions{} }
+			return s.layoutEditTableForm(gtx)
 		}),
 	)
 }
