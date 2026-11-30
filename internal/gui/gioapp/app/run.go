@@ -469,6 +469,7 @@ func (s *workspace) drainResults() {
 			form.applying = false
 			if result.err != nil {
 				form.confirmApply = false
+				form.confirmSQL = ""
 				form.error = fmt.Sprintf("应用失败（已成功执行 %d/%d 条）。失败语句：%s；原因：%v。已成功执行的 DDL 不会自动回滚。", result.completed, len(result.statements), result.failedStatement, result.err)
 				s.queryStatus = "表结构变更失败；请根据错误检查已执行语句"
 			} else {
