@@ -96,6 +96,17 @@ type connectionCheck struct {
 	err       error
 }
 
+type editTableApplyResult struct {
+	database string
+	table string
+	statements []string
+	completed int
+	failedStatement string
+	columns []metadataapp.Column
+	details metadataapp.TableDetails
+	err error
+}
+
 type objectsResult struct {
 	seq          uint64
 	connectionID string
@@ -140,6 +151,7 @@ func Run(window *gio.Window, services *bootstrap.Services) error {
 		savedSQLListResults: make(chan savedSQLListResult, 2),
 		objectResults:    make(chan objectsResult, 8),
 		schemaResults:    make(chan schemaResult, 4),
+		editTableApplyResults: make(chan editTableApplyResult, 2),
 		queryResults:     make(chan queryEvent, queryResultQueueCapacity),
 		sqlWorkspace:     workspaceui.NewTabs(),
 		sqlTabStates:     map[workspaceui.TabID]sqlTabState{1: {SortColumn: -1}},
@@ -450,6 +462,21 @@ func (s *workspace) drainResults() {
 	s.drainQueryResults()
 	for {
 		select {
+		case result := <-s.editTableApplyResults:
+			form := &s.editTableForm
+			form.applying = false
+			if result.err != nil {
+				form.error = fmt.Sprintf("应用失败（已成功执行 %d/%d 条）。失败语句：%s；原因：%v。已成功执行的 DDL 不会自动回滚。", result.completed, len(result.statements), result.failedStatement, result.err)
+				s.queryStatus = "表结构变更失败；请根据错误检查已执行语句"
+			} else {
+				form.load(result.database, result.table, result.columns)
+				form.open = true
+				form.error = fmt.Sprintf("已成功应用 %d 条 ALTER 语句，表结构已重新读取。", result.completed)
+				s.queryStatus = "表结构已更新"
+				if s.selectedDatabase == result.database {
+					s.selectDatabase(result.database)
+				}
+			}
 		case result := <-s.saveResults:
 			if result.err != nil {
 				s.status = "保存连接失败：" + result.err.Error()
