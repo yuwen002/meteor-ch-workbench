@@ -1,9 +1,9 @@
 # 开发进度与已完成功能
 
 > 本文是当前开发状态的快速入口，按代码是否接入、是否测试、是否完成桌面验收分开记录。
-> 最后更新：2026-11-27
+> 最后更新：2026-11-30
 > 当前分支：`feat/native-gui-foundation`
-> 最近代码变更基线：右键复制 / INSERT 回归修复提交 `1a004e64` 对应 CI Run [45981715927](https://github.com/yuwen002/meteor-ch-workbench/actions/runs/45981715927) 已通过 Linux / Windows 检查；当前继续迁移建表 DDL 生成核心。
+> 最近代码变更基线：建表 DDL 与 ALTER SQL 生成核心已接入；最新基线 `5fd234a` 的 CI Run [46272410950](https://github.com/yuwen002/meteor-ch-workbench/actions/runs/46272410950) 已通过 Linux / Windows 检查。本轮开始将可视化建表表单接入 Gio。
 >
 > **统计规则：**「已实现」只表示代码路径已完成并接入，不自动等于本地测试通过或真实桌面验收通过。没有对应证据的项目不得标记为验收完成。本文不使用容易失真的单一迁移百分比。
 
@@ -486,3 +486,18 @@ Meteor CH Workbench 正在从旧 Wails / Vue 实现全量重写为 Go + Gio 原�
 - 本轮提交：`df452d6e`（生成核心）、`ae4f1f06`（测试）、`93431ac7`（右键入口接入）。
 - **迁移边界**：可视化编辑表 Modal 尚未迁入；尚未实现从 DESCRIBE 载入完整字段、字段差异列表、执行前确认、逐条执行和失败后刷新。DROP 仍只是 SQL 模板，不是安全删除功能。
 - 本轮未在本地运行 gofmt / go test / go vet / build，未进行 Windows / macOS / Linux 桌面实机验收；以最新 head CI 为准。
+
+
+## 15. 2026-11-30：Gio 可视化建表表单第一阶段
+
+- [x] 数据库节点右键菜单由“创建表 SQL”占位动作升级为“可视化创建表”，打开原生 Gio 表单。
+- [x] 表单支持填写表名、表注释、引擎、ORDER BY、PARTITION BY、PRIMARY KEY、SETTINGS。
+- [x] 字段列表支持新增和删除；每列可编辑列名、ClickHouse 类型、默认值和注释。
+- [x] 表单预览复用 `buildCreateTableSQL`，由同一生成器完成字段 / 表名校验、重复列检查和 SQL 转义。
+- [x] “生成到编辑器”将校验通过的 DDL 放入当前 SQL 编辑器，保留用户检查后再执行的安全步骤；本阶段不自动执行 DDL。
+- [ ] 当前字段列表尚未提供上移 / 下移排序按钮；字段顺序按列表顺序生成，下一轮补齐。
+- [ ] 引擎和类型当前为可编辑文本输入，尚未提供可搜索的预设选择器。
+- [ ] 多字段时弹窗内容尚未具备独立滚动区域，需补窄窗口 / 小屏适配。
+- [ ] 尚未进行本地 gofmt / go test / go vet / build 或真实桌面交互验收；本轮代码提交后的 CI 结果待最新 head 检查。
+- 本轮新增 `create_table_view.go`，并修改 `run.go`、`context_menu.go` 接入表单状态和弹窗。
+- 最新前置基线 `5fd234a` 对应 CI Run [46272410950](https://github.com/yuwen002/meteor-ch-workbench/actions/runs/46272410950) 已通过 Linux / Windows 检查；本轮提交产生新 head 后必须重新以新 SHA 验证。
