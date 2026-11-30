@@ -170,6 +170,21 @@ func (s *workspace) layoutEditTableForm(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			changes, err := f.changes()
+			if err != nil { return layout.Dimensions{} }
+			statements, err := buildAlterTableSQL(f.database, f.table, changes)
+			if err != nil { return layout.Dimensions{} }
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(styledText(s.theme, "ALTER SQL 预览", unit.Sp(10), colorTextMuted)),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					preview := material.Label(s.theme, unit.Sp(9), strings.Join(statements, ";\\n")+";")
+					preview.Color = colorTextSecondary
+					preview.MaxLines = 5
+					return preview.Layout(gtx)
+				}),
+			)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			if f.error != "" { return styledText(s.theme, f.error, unit.Sp(9), colorWarning)(gtx) }
 			return layout.Dimensions{}
 		}),
