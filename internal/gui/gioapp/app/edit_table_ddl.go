@@ -12,6 +12,7 @@ type tableColumnChange struct {
 	Column  string
 	NewName string
 	NewType string
+	DefaultKind string
 	Default *string
 	Comment *string
 	After   string
@@ -55,7 +56,10 @@ func buildAlterTableSQL(database, table string, changes []tableColumnChange) ([]
 				if strings.TrimSpace(*change.Default) == "" {
 					parts = append(parts, "REMOVE DEFAULT")
 				} else {
-					parts = append(parts, "DEFAULT "+strings.TrimSpace(*change.Default))
+					kind := strings.ToUpper(strings.TrimSpace(change.DefaultKind))
+					if kind == "" { kind = "DEFAULT" }
+					if kind != "DEFAULT" && kind != "MATERIALIZED" && kind != "ALIAS" { return nil, fmt.Errorf("第 %d 项默认值类型不支持：%s", index+1, kind) }
+					parts = append(parts, kind+" "+strings.TrimSpace(*change.Default))
 				}
 			}
 			if change.Comment != nil {
@@ -72,7 +76,10 @@ func buildAlterTableSQL(database, table string, changes []tableColumnChange) ([]
 			}
 			definition := quotedColumn + " " + columnType
 			if change.Default != nil && strings.TrimSpace(*change.Default) != "" {
-				definition += " DEFAULT " + strings.TrimSpace(*change.Default)
+				kind := strings.ToUpper(strings.TrimSpace(change.DefaultKind))
+				if kind == "" { kind = "DEFAULT" }
+				if kind != "DEFAULT" && kind != "MATERIALIZED" && kind != "ALIAS" { return nil, fmt.Errorf("第 %d 项默认值类型不支持：%s", index+1, kind) }
+				definition += " " + kind + " " + strings.TrimSpace(*change.Default)
 			}
 			if change.Comment != nil && *change.Comment != "" {
 				definition += " COMMENT " + quoteDDLComment(*change.Comment)
