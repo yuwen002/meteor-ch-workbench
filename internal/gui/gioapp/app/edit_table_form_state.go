@@ -36,7 +36,7 @@ type editTableFormState struct {
 }
 
 func (f *editTableFormState) load(database, table string, columns []metadataapp.Column) {
-	f.open, f.database, f.table = true, database, table
+	f.open, f.loading, f.database, f.table = true, false, database, table
 	f.error, f.confirmDrop = "", false
 	f.columns = make([]editTableColumnInput, 0, len(columns))
 	for _, column := range columns {
