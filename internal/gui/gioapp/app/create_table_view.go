@@ -1,8 +1,8 @@
 package app
 
 import (
-	"strings"
 	"image"
+	"strings"
 
 	"gioui.org/layout"
 	"gioui.org/unit"
@@ -12,7 +12,7 @@ import (
 
 type createTableColumnInput struct {
 	name, typ, defaultValue, comment widget.Editor
-	remove widget.Clickable
+	moveUp, moveDown, remove widget.Clickable
 }
 
 type createTableFormState struct {
@@ -20,6 +20,7 @@ type createTableFormState struct {
 	database string
 	table, comment, engine, orderBy, partitionBy, primaryKey, settings widget.Editor
 	columns []createTableColumnInput
+	columnList widget.List
 	addColumn, insertSQL, close widget.Clickable
 	error string
 }
@@ -42,6 +43,21 @@ func (f *createTableFormState) addCreateTableColumn() {
 	var c createTableColumnInput
 	c.typ.SetText("String")
 	f.columns = append(f.columns, c)
+}
+
+// moveCreateTableColumn 调整字段顺序，保留整列编辑器和交互状态。
+func moveCreateTableColumn(columns []createTableColumnInput, from, to int) []createTableColumnInput {
+	if from < 0 || from >= len(columns) || to < 0 || to >= len(columns) || from == to {
+		return columns
+	}
+	column := columns[from]
+	if from < to {
+		copy(columns[from:to], columns[from+1:to+1])
+	} else {
+		copy(columns[to+1:from+1], columns[to:from])
+	}
+	columns[to] = column
+	return columns
 }
 
 func (f *createTableFormState) definition() createTableDefinition {
@@ -74,10 +90,17 @@ func (s *workspace) layoutCreateTableForm(gtx layout.Context) layout.Dimensions 
 		}
 	}
 	for i := 0; i < len(f.columns); i++ {
-		if f.columns[i].remove.Clicked(gtx) && len(f.columns) > 1 {
+		switch {
+		case f.columns[i].moveUp.Clicked(gtx) && i > 0:
+			f.columns = moveCreateTableColumn(f.columns, i, i-1)
+		case f.columns[i].moveDown.Clicked(gtx) && i < len(f.columns)-1:
+			f.columns = moveCreateTableColumn(f.columns, i, i+1)
+		case f.columns[i].remove.Clicked(gtx) && len(f.columns) > 1:
 			f.columns = append(f.columns[:i], f.columns[i+1:]...)
-			break
+		default:
+			continue
 		}
+		break
 	}
 
 	field := func(gtx layout.Context, label string, editor *widget.Editor, hint string) layout.Dimensions {
@@ -123,24 +146,22 @@ func (s *workspace) layoutCreateTableForm(gtx layout.Context) layout.Dimensions 
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.smallButton(gtx, &f.addColumn, "＋ 添加字段", false) }),
 			)
 		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, func() []layout.FlexChild {
-				rows := make([]layout.FlexChild, 0, len(f.columns))
-				for i := range f.columns {
-					idx := i
-					rows = append(rows, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						c := &f.columns[idx]
-						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
-							layout.Flexed(1.1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "列名", &c.name, "column") }),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "类型", &c.typ, "String / UInt64") }),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "默认值", &c.defaultValue, "可选表达式") }),
-							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "注释", &c.comment, "可选") }),
-							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.smallButton(gtx, &c.remove, "删除", len(f.columns) <= 1) }),
-						)
-					}))
-				}
-				return rows
-			}()...)
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			f.columnList.Axis = layout.Vertical
+			return material.List(s.theme, &f.columnList).Layout(gtx, len(f.columns), func(gtx layout.Context, index int) layout.Dimensions {
+				c := &f.columns[index]
+				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1.1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "列名", &c.name, "column") }),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "类型", &c.typ, "String / UInt64") }),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return field(gtx, contextDefaultLabel(index), &c.defaultValue, "可选表达式") }),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "注释", &c.comment, "可选") }),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.smallButton(gtx, &c.moveUp, "↑", index == 0) }),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.smallButton(gtx, &c.moveDown, "↓", index == len(f.columns)-1) }),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.smallButton(gtx, &c.remove, "删除", len(f.columns) <= 1) }),
+					)
+				})
+			})
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 			sql, err := buildCreateTableSQL(f.definition())
@@ -176,4 +197,8 @@ func (s *workspace) layoutCreateTableForm(gtx layout.Context) layout.Dimensions 
 			})
 		})
 	})
+}
+
+func contextDefaultLabel(index int) string {
+	return "默认值"
 }
