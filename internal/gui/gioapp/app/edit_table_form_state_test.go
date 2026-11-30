@@ -71,3 +71,16 @@ func TestBuildAlterTableSQLPreservesDefaultKind(t *testing.T) {
 		t.Fatalf("默认值类型丢失: %#v", got)
 	}
 }
+
+func TestEditTableFormRejectsAfterMissingOrDroppedColumn(t *testing.T) {
+	form := editTableFormState{}
+	form.load("db", "events", []metadataapp.Column{{Name:"id",Type:"UInt64"},{Name:"legacy",Type:"String"}})
+	form.columns[1].drop = true
+	form.appendColumn()
+	form.added[0].name.SetText("source")
+	form.added[0].after.SetText("legacy")
+	_, err := form.changes()
+	if err == nil || !strings.Contains(err.Error(), "AFTER 目标不存在") {
+		t.Fatalf("AFTER 指向已删除字段应被拒绝，err=%v", err)
+	}
+}
