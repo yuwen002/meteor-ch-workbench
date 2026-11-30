@@ -32,6 +32,9 @@ type editTableFormState struct {
 	columnList widget.List
 	addColumn, insertSQL, close widget.Clickable
 	confirmDrop bool
+	confirmApply bool
+	applying bool
+	apply widget.Clickable
 	error string
 }
 
