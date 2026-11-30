@@ -49,7 +49,7 @@ func (f *editTableFormState) load(database, table string, columns []metadataapp.
 	f.added = nil
 }
 
-func (f *editTableFormState) addColumn() {
+func (f *editTableFormState) appendColumn() {
 	var column editTableNewColumnInput
 	column.typ.SetText("String")
 	if len(f.columns) > 0 {
