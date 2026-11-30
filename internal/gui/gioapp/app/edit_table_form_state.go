@@ -33,6 +33,7 @@ type editTableFormState struct {
 	addColumn, insertSQL, close widget.Clickable
 	confirmDrop bool
 	confirmApply bool
+	confirmSQL string
 	applying bool
 	apply widget.Clickable
 	error string
@@ -40,7 +41,7 @@ type editTableFormState struct {
 
 func (f *editTableFormState) load(database, table string, columns []metadataapp.Column) {
 	f.open, f.loading, f.database, f.table = true, false, database, table
-	f.error, f.confirmDrop, f.confirmApply = "", false, false
+	f.error, f.confirmDrop, f.confirmApply, f.confirmSQL = "", false, false, ""
 	f.columns = make([]editTableColumnInput, 0, len(columns))
 	for _, column := range columns {
 		input := editTableColumnInput{original: column}
