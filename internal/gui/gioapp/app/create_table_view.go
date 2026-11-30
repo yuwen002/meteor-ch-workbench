@@ -154,7 +154,7 @@ func (s *workspace) layoutCreateTableForm(gtx layout.Context) layout.Dimensions 
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Flexed(1.1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "列名", &c.name, "column") }),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "类型", &c.typ, "String / UInt64") }),
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return field(gtx, contextDefaultLabel(index), &c.defaultValue, "可选表达式") }),
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "默认值", &c.defaultValue, "可选表达式") }),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "注释", &c.comment, "可选") }),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.smallButton(gtx, &c.moveUp, "↑", index == 0) }),
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.smallButton(gtx, &c.moveDown, "↓", index == len(f.columns)-1) }),
@@ -199,6 +199,3 @@ func (s *workspace) layoutCreateTableForm(gtx layout.Context) layout.Dimensions 
 	})
 }
 
-func contextDefaultLabel(index int) string {
-	return "默认值"
-}
