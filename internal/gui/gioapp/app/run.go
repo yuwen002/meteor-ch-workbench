@@ -562,6 +562,10 @@ func (s *workspace) drainResults() {
 			}
 			s.loading = ""
 			if result.err != nil {
+				if s.editTableForm.open && s.editTableForm.database == result.database && s.editTableForm.table == result.table {
+					s.editTableForm.loading = false
+					s.editTableForm.error = "读取表结构失败：" + result.err.Error()
+				}
 				s.status = "读取表结构失败：" + result.err.Error()
 				continue
 			}
