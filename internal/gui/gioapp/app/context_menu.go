@@ -60,7 +60,7 @@ func (s *workspace) contextActions() []contextAction {
 	case "database":
 		return []contextAction{
 			{"复制数据库名", func(gtx layout.Context) { s.copyText(gtx, menu.database) }},
-			{"创建表 SQL", func(gtx layout.Context) { sql, err := buildCreateTableSQL(createTableDefinition{Database: menu.database, Table: "table_name", Columns: []createTableColumn{{Name: "id", Type: "UInt64"}}}); if err != nil { s.queryStatus = "生成建表 SQL 失败：" + err.Error() } else { s.queryEditor.SetText(sql + ";"); s.queryStatus = "已生成建表 SQL，可修改后执行" }; s.contextMenu.open = false }},
+			{"可视化创建表", func(gtx layout.Context) { s.openCreateTableForm(menu.database); s.contextMenu.open = false }},
 			{"刷新数据库对象", func(gtx layout.Context) { s.selectDatabase(menu.database); s.contextMenu.open = false }},
 		}
 	case "object":
