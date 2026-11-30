@@ -2,6 +2,7 @@ package app
 
 import (
 	"image"
+	"strconv"
 	"strings"
 
 	"gioui.org/layout"
@@ -26,7 +27,7 @@ func (s *workspace) layoutEditTableForm(gtx layout.Context) layout.Dimensions {
 	f := &s.editTableForm
 	if !f.open { return layout.Dimensions{} }
 	if f.close.Clicked(gtx) { f.open = false; return layout.Dimensions{} }
-	if f.addColumn.Clicked(gtx) && !f.loading { f.addColumn() }
+	if f.addColumn.Clicked(gtx) && !f.loading { f.appendColumn() }
 	if f.insertSQL.Clicked(gtx) && !f.loading {
 		changes, err := f.changes()
 		if err != nil {
@@ -200,7 +201,6 @@ func (s *workspace) layoutEditTableForm(gtx layout.Context) layout.Dimensions {
 }
 
 func formatCount(value int) string {
-	return fmtInt(value)
+	return strconv.Itoa(value)
 }
 
-var _ = material.Label
