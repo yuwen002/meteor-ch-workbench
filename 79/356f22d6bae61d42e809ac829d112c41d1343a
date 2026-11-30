@@ -1,0 +1,48 @@
+internal/gui/fyneapp/tree_wrapper.go
+  h_a3f313f3d96276 4-6,8-9,13-22,24-42,45-53,58-106,109-123,125-134,137-281,283,287-295,298-300,302-332,335-336,339
+internal/gui/fyneapp/result_table.go
+  h_a3f313f3d96276 15,109-131,133-137,139-140,143-144,147-159
+internal/gui/fyneapp/connection_dialog.go
+  h_a3f313f3d96276 69,77,79,145,266,268
+internal/config/manager_test.go
+  h_a3f313f3d96276 1,10,15-16,23-24,28,30-32,36,38-40,44,46-49,56,60-65,72,100-101,103-104,110-117,119-120,124,145-146,151-156
+internal/gui/fyneapp/sql_editor_test.go
+  h_a3f313f3d96276 1-83
+internal/config/manager.go
+  h_a3f313f3d96276 6,13,47-50,58-59,62-67,160,182,206,225
+main.go
+  h_a3f313f3d96276 7,14,27-31,33-79
+docs/FEATURES.md
+  h_a3f313f3d96276 21-28,44-48,50,115
+docs/CODE_INDEX.md
+  h_a3f313f3d96276 39,78-79,81-103,117-128
+internal/gui/fyneapp/sql_highlight.go
+  h_a3f313f3d96276 1-350
+internal/gui/fyneapp/side_panels.go
+  h_a3f313f3d96276 15,21,41-42,47
+internal/gui/fyneapp/sql_highlight_test.go
+  h_a3f313f3d96276 1-206
+.trae/PROJECT.md
+  h_a3f313f3d96276 51-52
+internal/gui/fyneapp/entry_theme.go
+  h_a3f313f3d96276 1-21
+internal/gui/fyneapp/main_window.go
+  h_a3f313f3d96276 5,7,9,38-44,57,60-73,78,80,99,101-110,117,121,130-132,134-135,137-168,179-181,187-190,193-216,219-252,273,278-280,282,284,375-405,407-414,416-417,421,425-435,439,443-452,454-455,459-460,462,464,466,468,470,472,476-546,554-556,560,562-563,565,572-579,582-583,586,590-592,594-600,603-604,606-609,613-620,688-690,692-696,701,709,769,771-772,775-777,779-781,785,799-803,807-874,885-950,956,963-964,966-967,971-979,983-988,1014,1016-1019,1022-1069,1071-1077,1079-1101,1103-1109,1128,1175,1206-1207,1212,1215,1218-1261,1264-1269,1273,1703-1851,1853-2039
+internal/gui/fyneapp/tree_wrapper_test.go
+  h_a3f313f3d96276 1-127
+internal/gui/fyneapp/sql_grid_debug_test.go
+  h_a3f313f3d96276 1-51
+internal/gui/fyneapp/sql_editor.go
+  h_a3f313f3d96276 1-423
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "26.9.9",
+  "base_commit_sha": "79356f22d6bae61d42e809ac829d112c41d1343a",
+  "prompts": {},
+  "humans": {
+    "h_a3f313f3d96276": {
+      "author": "liuxingyu <yuwen002@163.com>"
+    }
+  }
+}
