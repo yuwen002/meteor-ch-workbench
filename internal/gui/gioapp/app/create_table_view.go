@@ -2,6 +2,7 @@ package app
 
 import (
 	"image"
+	"fmt"
 	"strings"
 
 	"gioui.org/layout"
@@ -151,6 +152,33 @@ func (s *workspace) layoutCreateTableForm(gtx layout.Context) layout.Dimensions 
 			return material.List(s.theme, &f.columnList).Layout(gtx, len(f.columns), func(gtx layout.Context, index int) layout.Dimensions {
 				c := &f.columns[index]
 				return layout.Inset{Top: unit.Dp(2), Bottom: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					controls := func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
+							layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+								return styledText(s.theme, fmt.Sprintf("字段 %d", index+1), unit.Sp(10), colorTextMuted)(gtx)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.smallButton(gtx, &c.moveUp, "↑", index == 0) }),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.smallButton(gtx, &c.moveDown, "↓", index == len(f.columns)-1) }),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions { return s.smallButton(gtx, &c.remove, "删除", len(f.columns) <= 1) }),
+						)
+					}
+					if gtx.Constraints.Max.X < gtx.Dp(unit.Dp(760)) {
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+							layout.Rigid(controls),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "列名", &c.name, "column") }),
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "类型", &c.typ, "String / UInt64") }),
+								)
+							}),
+							layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "默认值", &c.defaultValue, "可选表达式") }),
+									layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "注释", &c.comment, "可选") }),
+								)
+							}),
+						)
+					}
 					return layout.Flex{Axis: layout.Horizontal, Alignment: layout.Middle}.Layout(gtx,
 						layout.Flexed(1.1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "列名", &c.name, "column") }),
 						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions { return field(gtx, "类型", &c.typ, "String / UInt64") }),
