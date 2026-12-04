@@ -62,7 +62,14 @@ func (e *sqlEditor) EditorObject() fyne.CanvasObject {
 	_ = e.Entry.MinSize()
 	_ = e.view.MinSize()
 
-	e.codeTheme = container.NewThemeOverride(container.New(&sqlCodeLayout{border: base.Size(theme.SizeNameInputBorder)}, e.view), transparentTextGridTheme{Theme: base})
+	border := base.Size(theme.SizeNameInputBorder)
+	e.codeTheme = container.NewThemeOverride(
+		container.New(&sqlCodeLayout{
+			topOffset:    border * 2,
+			bottomOffset: border * 2,
+		}, e.view),
+		transparentTextGridTheme{Theme: base},
+	)
 	e.inputTheme = container.NewThemeOverride(e.Entry, e.entryTheme)
 
 	content := container.NewStack(e.codeTheme, e.inputTheme)
@@ -104,7 +111,10 @@ func (e *sqlEditor) Stop() {
 }
 
 type sqlCodeLayout struct {
-	border float32
+	topOffset    float32
+	bottomOffset float32
+	leftInset    float32
+	rightInset   float32
 }
 
 func (l *sqlCodeLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
@@ -114,13 +124,16 @@ func (l *sqlCodeLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
 		min.Width = fyne.Max(min.Width, m.Width)
 		min.Height = fyne.Max(min.Height, m.Height)
 	}
-	return min.Add(fyne.NewSize(0, l.border*2))
+	return min.Add(fyne.NewSize(l.leftInset+l.rightInset, l.topOffset+l.bottomOffset))
 }
 
 func (l *sqlCodeLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
 	for _, o := range objects {
-		o.Move(fyne.NewPos(0, l.border))
-		o.Resize(fyne.NewSize(size.Width, size.Height-l.border*2))
+		o.Move(fyne.NewPos(l.leftInset, l.topOffset))
+		o.Resize(fyne.NewSize(
+			size.Width-l.leftInset-l.rightInset,
+			size.Height-l.topOffset-l.bottomOffset,
+		))
 	}
 }
 
