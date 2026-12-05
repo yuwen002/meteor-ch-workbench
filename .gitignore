@@ -21,3 +21,4 @@ tmp_capture/
 .idea/shelf/
 
 _*.go
+.ssh/
