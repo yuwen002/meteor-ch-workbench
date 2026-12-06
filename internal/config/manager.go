@@ -116,14 +116,23 @@ type Manager struct {
 }
 
 // NewManager 创建配置管理器，并确保配置目录存在。
-// 配置目录位于系统用户配置目录下（如 Windows 的 %APPDATA%），子目录名为 meteor-ch-workbench。
+// 优先使用可执行文件所在目录下的 config 子目录（绿色软件形态）；
+// 若 exe 路径不可读，fallback 到系统用户配置目录（如 Windows 的 %APPDATA%）。
 func NewManager() *Manager {
-	dir, _ := os.UserConfigDir()
-	if dir == "" {
-		dir = "."
+	dir := ""
+	if exe, err := os.Executable(); err == nil {
+		if d := filepath.Join(filepath.Dir(exe), "config"); os.MkdirAll(d, 0o755) == nil {
+			dir = d
+		}
 	}
-	dir = filepath.Join(dir, "meteor-ch-workbench")
-	_ = os.MkdirAll(dir, 0o755)
+	if dir == "" {
+		dir, _ = os.UserConfigDir()
+		if dir == "" {
+			dir = "."
+		}
+		dir = filepath.Join(dir, "meteor-ch-workbench")
+		_ = os.MkdirAll(dir, 0o755)
+	}
 	return &Manager{
 		path: filepath.Join(dir, "connections.json"),
 		dir:  dir,
