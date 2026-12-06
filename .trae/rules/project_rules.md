@@ -57,6 +57,13 @@ go test ./...       # 后端测试（改 internal/ 或 fyneapp/ 必须跑）
 - `OnBranchOpened` 回调是 Tree 懒加载唯一入口，但 Fyne 会在滚动时频繁触发，注意去重。
 - 结果集分页是**前端拼接 LIMIT/OFFSET**（`appendLimitOffset`），不支持 ClickHouse 的 `IN` 过滤式分页。已有 LIMIT 的 SQL 跳过拼接。
 
+## Git 提交约定
+- **commit message 一律用中文**，格式：`<模块/范围>：<改动简述>`，必要时换行补充细节。
+- 示例：`config：数据目录改为跟随 exe 的 config 子目录（绿色软件形态）`
+- 示例：`gui：关于对话框加入作者浮笙和邮箱信息`
+- 示例：`fix：修复 GoLand 单文件构建时报 appIcon 未定义`
+- 不要写英文 commit message。
+
 ## 文档同步约定
 - 后端新增/修改公开方法 → 更新 `docs/API.md`。
 - 用户可见的功能变化 → 更新 `docs/FEATURES.md`。

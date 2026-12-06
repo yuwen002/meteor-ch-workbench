@@ -243,7 +243,11 @@ func (mw *MainWindow) setupMenu() {
 		fyne.NewMenu("帮助(H)",
 			fyne.NewMenuItem("关于 Meteor CH Workbench", func() {
 				d := dialog.NewInformation("关于 Meteor CH Workbench",
-					"Meteor CH Workbench\n\n基于 Go + Fyne v2 的 ClickHouse 管理工具\n\nWails/Vue → 纯 Go + Fyne 重构版",
+					"Meteor CH Workbench\n\n"+
+						"基于 Go + Fyne v2 的 ClickHouse 管理工具\n"+
+						"Wails/Vue → 纯 Go + Fyne 重构版\n\n"+
+						"作者：浮笙\n"+
+						"邮箱：yuwen002@163.com",
 					mw.window)
 				d.Show()
 			}),
