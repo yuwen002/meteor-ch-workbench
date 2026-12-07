@@ -43,6 +43,13 @@ func (s *completionShortcut) ShortcutName() string  { return s.name }
 func (s *completionShortcut) Key() fyne.KeyName     { return fyne.KeySpace }
 func (s *completionShortcut) Mod() fyne.KeyModifier { return fyne.KeyModifierControl }
 
+// Ctrl+D：在当前光标处添加一个光标（多个光标输入时同步编辑）。
+type multiCursorShortcut struct{}
+
+func (s *multiCursorShortcut) ShortcutName() string  { return "meteor.multiCursor" }
+func (s *multiCursorShortcut) Key() fyne.KeyName     { return fyne.KeyName("d") }
+func (s *multiCursorShortcut) Mod() fyne.KeyModifier { return fyne.KeyModifierControl }
+
 type tabItemData struct {
 	*container.TabItem
 	tab *QueryTab
@@ -109,9 +116,70 @@ type MainWindow struct {
 
 	layoutStop chan struct{}
 
-	connDialog *ConnectionDialog
-	sidePanels *SidePanels
-	exporter   *ResultExporter
+	connDialog     *ConnectionDialog
+	sidePanels     *SidePanels
+	exporter       *ResultExporter
+	searchScope    *widget.Select
+	searchScopeBox *fyne.Container
+	lastError      string
+	lang           string // zh / en
+	tr             langStrings
+
+	pendingEdits []pendingEdit // 单元格编辑待提交队列
+	pendingBar   *fyne.Container
+	pendingLabel *widget.Label
+
+	localizedBtns   []localizedButton
+	localizedLabels []localizedLabel
+	localizers      []func() // 所有语言敏感控件的统一刷新闭包
+}
+
+type localizedButton struct {
+	button *widget.Button
+	text   func(langStrings) string
+}
+
+type localizedLabel struct {
+	label *widget.Label
+	text  func(langStrings) string
+}
+
+// addLocalizer 注册一个语言切换时需要重新取文案的闭包。
+// 闭包内部通过 mw.tr / tr() 读取，切换后自然取到新语言的文案。
+func (mw *MainWindow) addLocalizer(fn func()) {
+	mw.localizers = append(mw.localizers, fn)
+}
+
+func (mw *MainWindow) localizeButton(b *widget.Button, text func(langStrings) string) {
+	mw.addLocalizer(func() { b.SetText(text(mw.tr)) })
+}
+
+func (mw *MainWindow) localizeLabel(l *widget.Label, text func(langStrings) string) {
+	mw.addLocalizer(func() { l.SetText(text(mw.tr)) })
+}
+
+// refreshLocalized 即时更新所有已注册控件的文案（含侧边栏、下拉选项、状态栏）。
+func (mw *MainWindow) refreshLocalized() {
+	for _, fn := range mw.localizers {
+		fn()
+	}
+	if mw.pendingLabel != nil {
+		mw.pendingLabel.SetText(fmt.Sprintf(mw.tr.PendingFmt, len(mw.pendingEdits)))
+	}
+	if mw.sidePanels != nil {
+		mw.sidePanels.refreshLanguage()
+	}
+}
+
+// pendingEdit 表示一条尚未应用到数据库的单元格修改。
+type pendingEdit struct {
+	row      int
+	col      int
+	oldValue string
+	newValue string
+	table    string
+	column   string
+	sql      string
 }
 
 func NewMainWindow(w fyne.Window) *MainWindow {
@@ -120,6 +188,17 @@ func NewMainWindow(w fyne.Window) *MainWindow {
 		dbCache:    make(map[string]*dbCacheEntry),
 		connStates: make(map[string]int32),
 	}
+	// 语言偏好：优先读取 settings.json，缺省按系统语言探测
+	if settings, err := Backend().GetSettings(); err == nil && settings.Language != "" {
+		mw.lang = normalizeLanguage(settings.Language)
+	} else {
+		mw.lang = detectLanguage()
+	}
+	if mw.lang == "" {
+		mw.lang = "zh"
+	}
+	mw.tr = stringsFor(mw.lang)
+	SetCurrentLang(mw.lang)
 	mw.connDialog = NewConnectionDialog(w, mw.refreshSidebar)
 	mw.loadTabs()
 	mw.buildUI()
@@ -174,10 +253,20 @@ func (mw *MainWindow) registerShortcuts() {
 		mw.onRunQuery()
 	})
 	canvas.AddShortcut(&stopShortcut{name: "meteor.stop"}, func(_ fyne.Shortcut) {
+		// Esc 优先退出多光标模式，否则停止查询
+		if mw.editor.MultiCursorCount() > 0 && mw.editor.focused {
+			mw.editor.ClearCursors()
+			mw.status.SetText(tr("已取消多光标"))
+			return
+		}
 		mw.onStopQuery()
 	})
 	canvas.AddShortcut(&completionShortcut{name: "meteor.complete"}, func(_ fyne.Shortcut) {
 		mw.editor.TriggerCompletion()
+	})
+	canvas.AddShortcut(&multiCursorShortcut{}, func(_ fyne.Shortcut) {
+		mw.editor.AddCursorHere()
+		mw.status.SetText(fmt.Sprintf(tr("多光标：%d 个（输入时同步，Esc 取消）"), mw.editor.MultiCursorCount()))
 	})
 }
 
@@ -216,44 +305,112 @@ func (mw *MainWindow) startLayoutWatcher() {
 	}()
 }
 
-func (mw *MainWindow) setupMenu() {
-	m := fyne.NewMainMenu(
-		fyne.NewMenu("文件(F)",
-			fyne.NewMenuItem("新建连接", mw.onNewConnection),
-			fyne.NewMenuItem("新建标签", mw.onNewTab),
+// switchLanguage 切换到指定语言并持久化，立即重建菜单与全部界面文案。
+// code 为空时按当前语言取反（兼容旧调用）。
+func (mw *MainWindow) switchLanguage(code string) {
+	if code == "" {
+		code = "en"
+		if mw.lang == "en" {
+			code = "zh"
+		}
+	}
+	code = normalizeLanguage(code)
+	if code == mw.lang {
+		return
+	}
+	settings, err := Backend().GetSettings()
+	if err != nil {
+		dialog.ShowError(err, mw.window)
+		return
+	}
+	settings.Language = code
+	if _, err := Backend().SaveSettings(settings); err != nil {
+		dialog.ShowError(err, mw.window)
+		return
+	}
+	mw.applyLanguage(code)
+}
+
+// applyLanguage 应用语言到全局状态并刷新所有界面控件。
+func (mw *MainWindow) applyLanguage(code string) {
+	code = normalizeLanguage(code)
+	mw.lang = code
+	mw.tr = stringsFor(code)
+	SetCurrentLang(code)
+	mw.setupMenu()        // 按新语言重建菜单
+	mw.refreshLocalized() // 刷新工具栏、侧边栏、下拉、状态栏等全部已注册控件
+}
+
+// buildLanguageMenuItem 生成「语言」子菜单，列出所有已注册语言。
+// 新增语言包后会自动出现在菜单里，无需改动 UI 代码。
+func (mw *MainWindow) buildLanguageMenuItem() *fyne.MenuItem {
+	langs := SupportedLanguages()
+	items := make([]*fyne.MenuItem, 0, len(langs))
+	for _, code := range langs {
+		c := code // 闭包捕获
+		label := LanguageName(code)
+		if code == mw.lang {
+			label = "✓ " + label
+		}
+		items = append(items, fyne.NewMenuItem(label, func() { mw.switchLanguage(c) }))
+	}
+	item := fyne.NewMenuItem(mw.tr.Language, nil)
+	item.ChildMenu = fyne.NewMenu(mw.tr.Language, items...)
+	return item
+}
+
+// buildMenu 按当前语言构建主菜单，供启动与语言切换时重建。
+func (mw *MainWindow) buildMenu() *fyne.MainMenu {
+	return fyne.NewMainMenu(
+		fyne.NewMenu(mw.tr.File,
+			fyne.NewMenuItem(mw.tr.NewConnection, mw.onNewConnection),
+			fyne.NewMenuItem(mw.tr.NewTab, mw.onNewTab),
 			fyne.NewMenuItemSeparator(),
-			fyne.NewMenuItem("退出", mw.window.Close),
+			fyne.NewMenuItem(mw.tr.Exit, mw.window.Close),
 		),
-		fyne.NewMenu("编辑(E)",
-			fyne.NewMenuItem("切换注释", mw.onToggleComment),
-			fyne.NewMenuItem("格式化 SQL", mw.onFormatSQL),
+		fyne.NewMenu(mw.tr.Edit,
+			fyne.NewMenuItem(mw.tr.ToggleComment, mw.onToggleComment),
+			fyne.NewMenuItem(mw.tr.FormatSQL, mw.onFormatSQL),
 			fyne.NewMenuItemSeparator(),
-			fyne.NewMenuItem("清空编辑器", mw.onClearEditor),
+			fyne.NewMenuItem(mw.tr.ClearEditor, mw.onClearEditor),
+			fyne.NewMenuItemSeparator(),
+			fyne.NewMenuItem(mw.tr.QuerySettings, mw.showQuerySettings),
 		),
-		fyne.NewMenu("导航(N)",
-			fyne.NewMenuItem("刷新侧边栏", mw.refreshSidebar),
+		fyne.NewMenu(mw.tr.Navigate,
+			fyne.NewMenuItem(mw.tr.RefreshSidebar, mw.refreshSidebar),
 		),
-		fyne.NewMenu("数据库(D)",
-			fyne.NewMenuItem("测试当前连接", mw.onTestActiveConn),
-			fyne.NewMenuItem("EXPLAIN 当前 SQL", mw.onExplain),
+		fyne.NewMenu(mw.tr.Database,
+			fyne.NewMenuItem(mw.tr.TestConn, mw.onTestActiveConn),
+			fyne.NewMenuItem(mw.tr.Explain, mw.onExplain),
+			fyne.NewMenuItemSeparator(),
+			fyne.NewMenuItem(mw.tr.LastError, func() {
+				if mw.lastError == "" {
+					dialog.ShowInformation(mw.tr.Tip, mw.tr.NoError, mw.window)
+					return
+				}
+				d := dialog.NewInformation(mw.tr.ErrorDetail, mw.lastError, mw.window)
+				d.Resize(fyne.NewSize(640, 400))
+				d.Show()
+			}),
 		),
-		fyne.NewMenu("窗口(W)",
-			fyne.NewMenuItem("新建标签", mw.onNewTab),
+		fyne.NewMenu(mw.tr.Window,
+			fyne.NewMenuItem(mw.tr.NewTab, mw.onNewTab),
+			fyne.NewMenuItem(mw.tr.RenameTab, mw.onRenameTab),
+			fyne.NewMenuItem(mw.tr.CloseTab, mw.onCloseTab),
+			fyne.NewMenuItemSeparator(),
+			mw.buildLanguageMenuItem(),
 		),
-		fyne.NewMenu("帮助(H)",
-			fyne.NewMenuItem("关于 Meteor CH Workbench", func() {
-				d := dialog.NewInformation("关于 Meteor CH Workbench",
-					"Meteor CH Workbench\n\n"+
-						"基于 Go + Fyne v2 的 ClickHouse 管理工具\n"+
-						"Wails/Vue → 纯 Go + Fyne 重构版\n\n"+
-						"作者：浮笙\n"+
-						"邮箱：yuwen002@163.com",
-					mw.window)
+		fyne.NewMenu(mw.tr.Help,
+			fyne.NewMenuItem(mw.tr.About, func() {
+				d := dialog.NewInformation(mw.tr.AboutTitle, mw.tr.AboutMsg, mw.window)
 				d.Show()
 			}),
 		),
 	)
-	mw.window.SetMainMenu(m)
+}
+
+func (mw *MainWindow) setupMenu() {
+	mw.window.SetMainMenu(mw.buildMenu())
 }
 
 func parseNodeID(id widget.TreeNodeID) (kind string, parts []string) {
@@ -284,10 +441,19 @@ func (mw *MainWindow) buildUI() {
 	})
 
 	mw.editor = newSQLEditor()
-	mw.editor.SetText("-- Ctrl+Enter 执行查询\nSELECT 1")
+	mw.editor.SetText(tr("-- Ctrl+Enter 执行查询\nSELECT 1"))
 	mw.editor.SetHintSources(mw.knownColumns, mw.knownTables)
+	// 编辑器默认提示随语言更新；用户已改写内容时不动
+	mw.addLocalizer(func() {
+		hint := tr("-- Ctrl+Enter 执行查询\nSELECT 1")
+		oldHintEn := "-- Ctrl+Enter to run query\nSELECT 1"
+		oldHintZh := "-- Ctrl+Enter 执行查询\nSELECT 1"
+		if mw.editor.Text == oldHintEn || mw.editor.Text == oldHintZh {
+			mw.editor.SetText(hint)
+		}
+	})
 
-	mw.status = widget.NewLabel("就绪")
+	mw.status = widget.NewLabel(tr("就绪"))
 	mw.status.Importance = widget.MediumImportance
 	mw.pageSize = 100
 	mw.pageOffset = 0
@@ -384,6 +550,7 @@ func (mw *MainWindow) treeCreateNodeWidget(branch bool) fyne.CanvasObject {
 		},
 		func(id widget.TreeNodeID) {
 			mw.lastSelectedNode = id
+			mw.onSidebarSelected(id)
 			mw.applySidebarSelection(id)
 			if mw.treeIsBranch(id) && id != "root" {
 				mw.sidebar.ToggleBranch(id)
@@ -422,7 +589,7 @@ func (mw *MainWindow) renderNodeText(id widget.TreeNodeID, node *treeNodeWidget)
 
 	switch kind {
 	case "root":
-		node.SetText("所有连接")
+		node.SetText(tr("所有连接"))
 	case "folder":
 		for _, f := range mw.folders {
 			if f.ID == parts[0] {
@@ -463,7 +630,7 @@ func (mw *MainWindow) renderNodeText(id widget.TreeNodeID, node *treeNodeWidget)
 		node.SetStatusDot(connColorUnknown)
 		node.SetText(parts[0])
 	case "clusters":
-		node.SetText("🗄 集群节点")
+		node.SetText(tr("🗄 集群节点"))
 	case "db":
 		node.SetText("📦 " + parts[1])
 	case "tbl":
@@ -586,7 +753,7 @@ func (mw *MainWindow) loadConnectionMeta(connID string) {
 		cache.loading = false
 		mw.setConnState(connID, connStateFailed)
 		fyne.Do(func() {
-			mw.status.SetText(fmt.Sprintf("加载数据库失败: %v", err))
+			mw.status.SetText(fmt.Sprintf(tr("加载数据库失败: %v"), err))
 			mw.refreshConnNode(connID)
 		})
 		return
@@ -599,7 +766,7 @@ func (mw *MainWindow) loadConnectionMeta(connID string) {
 	mw.setConnState(connID, connStateConnected)
 	fyne.Do(func() {
 		mw.refreshConnNode(connID)
-		mw.status.SetText(fmt.Sprintf("已连接，加载 %d 个数据库", len(dbs)))
+		mw.status.SetText(fmt.Sprintf(tr("已连接，加载 %d 个数据库"), len(dbs)))
 		mw.sidebar.Refresh()
 	})
 
@@ -671,15 +838,33 @@ func (mw *MainWindow) refreshAppTabs() {
 }
 
 func (mw *MainWindow) layout() fyne.CanvasObject {
-	runBtn := widget.NewButton("▶ 执行", mw.onRunQuery)
+	// 需要随语言即时更新的控件统一注册
+	locBtn := func(text func(langStrings) string, onTap func()) *widget.Button {
+		b := widget.NewButton(text(mw.tr), onTap)
+		mw.localizeButton(b, text)
+		return b
+	}
+	locLabel := func(text func(langStrings) string) *widget.Label {
+		l := widget.NewLabel(text(mw.tr))
+		mw.localizeLabel(l, text)
+		return l
+	}
+
+	runBtn := widget.NewButton(mw.tr.Run, mw.onRunQuery)
 	runBtn.Importance = widget.HighImportance
-	stopBtn := widget.NewButton("■ 停止", mw.onStopQuery)
+	mw.localizeButton(runBtn, func(t langStrings) string { return t.Run })
+	stopBtn := widget.NewButton(mw.tr.Stop, mw.onStopQuery)
+	mw.localizeButton(stopBtn, func(t langStrings) string { return t.Stop })
 
 	connNames := mw.connSelectNames()
 	connSelect := widget.NewSelect(connNames, func(s string) {
 		mw.onSelectConnByName(s)
 	})
-	connSelect.PlaceHolder = "选择连接..."
+	connSelect.PlaceHolder = mw.tr.SelectConnHint
+	mw.addLocalizer(func() {
+		connSelect.PlaceHolder = mw.tr.SelectConnHint
+		connSelect.Refresh()
+	})
 	if mw.activeConnID != "" {
 		for i, c := range mw.connections {
 			if c.ID == mw.activeConnID && i < len(connNames) {
@@ -698,13 +883,13 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 			widget.NewLabelWithStyle("Meteor CH Workbench", fyne.TextAlignTrailing, fyne.TextStyle{Bold: true}),
 		),
 		container.NewHBox(
-			widget.NewButton("// 注释", mw.onToggleComment),
-			widget.NewButton("🗑 清空", mw.onClearEditor),
-			widget.NewButton("⟳ 格式化", mw.onFormatSQL),
+			locBtn(func(t langStrings) string { return t.Comment }, mw.onToggleComment),
+			locBtn(func(t langStrings) string { return t.Clear }, mw.onClearEditor),
+			locBtn(func(t langStrings) string { return t.Format }, mw.onFormatSQL),
 			layout.NewSpacer(),
-			widget.NewLabel("连接:"), connSelectBox,
-			widget.NewButton("+ 新连接", mw.onNewConnection),
-			widget.NewButton("+ 新标签", mw.onNewTab),
+			locLabel(func(t langStrings) string { return t.ConnLabel }), connSelectBox,
+			locBtn(func(t langStrings) string { return t.NewConnShort }, mw.onNewConnection),
+			locBtn(func(t langStrings) string { return t.NewTabShort }, mw.onNewTab),
 		),
 	)
 
@@ -714,11 +899,12 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 	)
 
 	mw.exporter = NewResultExporter(mw.window)
-	exportBtn := widget.NewButton("导出结果", func() {
+	exportBtn := widget.NewButton(mw.tr.Export, func() {
 		if mw.resultTable.Result() != nil {
-			mw.exporter.Export(mw.resultTable.Result())
+			mw.exporter.ExportVisible(mw.resultTable)
 		}
 	})
+	mw.localizeButton(exportBtn, func(t langStrings) string { return t.Export })
 
 	pageSizeSelect := widget.NewSelect([]string{"50", "100", "200", "500"}, func(s string) {
 		fmt.Sscanf(s, "%d", &mw.pageSize)
@@ -726,39 +912,63 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 	})
 	pageSizeSelect.Selected = "100"
 
-	prevBtn := widget.NewButton("上一页", func() {
+	prevBtn := locBtn(func(t langStrings) string { return t.Prev }, func() {
 		if mw.pageOffset >= mw.pageSize {
 			mw.pageOffset -= mw.pageSize
 			mw.onRunQuery()
 		}
 	})
-	nextBtn := widget.NewButton("下一页", func() {
+	nextBtn := locBtn(func(t langStrings) string { return t.Next }, func() {
 		mw.pageOffset += mw.pageSize
 		mw.onRunQuery()
 	})
 
 	paging := container.NewHBox(
-		widget.NewLabel("每页:"), pageSizeSelect,
+		locLabel(func(t langStrings) string { return t.PageSize }), pageSizeSelect,
 		prevBtn, nextBtn,
 	)
 
-	explainBtn := widget.NewButton("EXPLAIN", func() {
-		mw.onExplain()
+	var explainBtn *widget.Button
+	explainBtn = widget.NewButton("EXPLAIN ▾", func() {
+		menu := fyne.NewMenu("EXPLAIN",
+			fyne.NewMenuItem("EXPLAIN", func() { mw.onExplainWithMode("EXPLAIN") }),
+			fyne.NewMenuItem("EXPLAIN AST", func() { mw.onExplainWithMode("EXPLAIN AST") }),
+			fyne.NewMenuItem("EXPLAIN PLAN", func() { mw.onExplainWithMode("EXPLAIN PLAN") }),
+			fyne.NewMenuItem("EXPLAIN PIPELINE", func() { mw.onExplainWithMode("EXPLAIN PIPELINE") }),
+		)
+		widget.ShowPopUpMenuAtPosition(menu, mw.window.Canvas(), fyne.CurrentApp().Driver().AbsolutePositionForObject(explainBtn))
 	})
 
-	refreshMenu := fyne.NewMenu("定时刷新",
-		fyne.NewMenuItem("每 5 秒", func() { mw.onToggleAutoRefresh(5) }),
-		fyne.NewMenuItem("每 10 秒", func() { mw.onToggleAutoRefresh(10) }),
-		fyne.NewMenuItem("每 30 秒", func() { mw.onToggleAutoRefresh(30) }),
-		fyne.NewMenuItem("停止", func() { mw.onToggleAutoRefresh(0) }),
+	// 手动刷新：重跑当前 SQL 并保留旧结果，避免画面闪空。
+	manualRefreshBtn := widget.NewButton(mw.tr.Refresh, func() {
+		if mw.editor.Text != "" {
+			mw.runSQL(mw.editor.Text, true)
+		}
+	})
+	mw.localizeButton(manualRefreshBtn, func(t langStrings) string { return t.Refresh })
+
+	refreshMenu := fyne.NewMenu(tr("定时刷新"),
+		fyne.NewMenuItem(tr("每 5 秒"), func() { mw.onToggleAutoRefresh(5) }),
+		fyne.NewMenuItem(tr("每 10 秒"), func() { mw.onToggleAutoRefresh(10) }),
+		fyne.NewMenuItem(tr("每 30 秒"), func() { mw.onToggleAutoRefresh(30) }),
+		fyne.NewMenuItem(tr("每 60 秒"), func() { mw.onToggleAutoRefresh(60) }),
+		fyne.NewMenuItem(tr("每 300 秒"), func() { mw.onToggleAutoRefresh(300) }),
+		fyne.NewMenuItemSeparator(),
+		fyne.NewMenuItem(tr("自定义间隔..."), func() { mw.showCustomRefreshDialog() }),
+		fyne.NewMenuItem(tr("停止"), func() { mw.onToggleAutoRefresh(0) }),
 	)
-	refreshBtn := widget.NewButtonWithIcon("定时刷新", nil, func() {})
+	refreshBtn := widget.NewButtonWithIcon(mw.tr.AutoRefresh, nil, func() {})
 	refreshBtn.OnTapped = func() {
 		widget.ShowPopUpMenuAtPosition(refreshMenu, mw.window.Canvas(), fyne.CurrentApp().Driver().AbsolutePositionForObject(refreshBtn))
 	}
+	mw.localizeButton(refreshBtn, func(t langStrings) string { return t.AutoRefresh })
 
 	searchEntry := widget.NewEntry()
-	searchEntry.SetPlaceHolder("🔍 搜索结果...")
+	searchEntry.SetPlaceHolder(mw.tr.SearchPlaceholder)
+	mw.addLocalizer(func() {
+		searchEntry.SetPlaceHolder(mw.tr.SearchPlaceholder)
+		searchEntry.Refresh()
+	})
 	searchEntry.OnChanged = func(text string) {
 		mw.resultTable.SetSearch(text)
 		mw.updateStatus()
@@ -772,24 +982,79 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 	})
 	searchBox := container.NewGridWrap(fyne.NewSize(200, searchEntry.MinSize().Height), searchEntry)
 
+	// 单列搜索范围：首次为「全列」，结果就绪后动态填充列名。
+	mw.searchScope = widget.NewSelect([]string{tr("全列")}, func(label string) {
+		col := -1
+		if res := mw.resultTable.Result(); res != nil && label != tr("全列") {
+			for i, c := range res.Columns {
+				if c.Name == label {
+					col = i
+					break
+				}
+			}
+		}
+		mw.resultTable.SetSearchColumn(col)
+		mw.updateStatus()
+	})
+	mw.searchScope.Selected = tr("全列")
+	mw.searchScopeBox = container.NewGridWrap(fyne.NewSize(120, mw.searchScope.MinSize().Height), mw.searchScope)
+	// 语言切换后重建「全列」选项（若已有结果则保留列名列表）
+	mw.addLocalizer(func() {
+		if mw.searchScope == nil {
+			return
+		}
+		allLabel := tr("全列")
+		options := []string{allLabel}
+		if res := mw.resultTable.Result(); res != nil {
+			for _, c := range res.Columns {
+				options = append(options, c.Name)
+			}
+		}
+		mw.searchScope.Options = options
+		mw.searchScope.Selected = allLabel
+		mw.searchScope.Refresh()
+		mw.resultTable.SetSearchColumn(-1)
+	})
+
+	multiFilterBtn := widget.NewButton(mw.tr.MultiFilter, mw.showMultiFilterDialog)
+	mw.localizeButton(multiFilterBtn, func(t langStrings) string { return t.MultiFilter })
+	restoreColsBtn := widget.NewButton(mw.tr.RestoreColumns, func() {
+		mw.resultTable.RestoreAllColumns()
+		mw.status.SetText(tr("已恢复全部隐藏列"))
+	})
+	mw.localizeButton(restoreColsBtn, func(t langStrings) string { return t.RestoreColumns })
+
 	resultHeader := container.NewVBox(
 		container.NewHBox(
-			widget.NewLabel("查询结果"),
+			locLabel(func(t langStrings) string { return t.Results }),
 			layout.NewSpacer(),
-			widget.NewLabel("搜索:"), searchBox, clearSearchBtn,
+			locLabel(func(t langStrings) string { return t.Search }), searchBox, mw.searchScopeBox, clearSearchBtn,
 			layout.NewSpacer(),
 			mw.status,
 		),
 		container.NewHBox(
 			paging,
 			layout.NewSpacer(),
+			multiFilterBtn,
+			restoreColsBtn,
+			manualRefreshBtn,
 			explainBtn,
 			refreshBtn,
 			exportBtn,
 		),
 	)
+	// 待提交条：单元格编辑后并不立即执行，先进入队列，统一应用/撤销。
+	mw.pendingLabel = widget.NewLabel(fmt.Sprintf(mw.tr.PendingFmt, 0))
+	mw.pendingBar = container.NewHBox(
+		mw.pendingLabel,
+		locBtn(func(t langStrings) string { return t.Apply }, mw.applyPendingEdits),
+		locBtn(func(t langStrings) string { return t.Discard }, mw.discardPendingEdits),
+		locBtn(func(t langStrings) string { return t.FillEditor }, mw.fillPendingEditsToEditor),
+	)
+	mw.pendingBar.Hide()
+
 	resultBox := container.NewBorder(
-		resultHeader, nil, nil, nil,
+		resultHeader, mw.pendingBar, nil, nil,
 		mw.resultTable.Widget(),
 	)
 
@@ -940,7 +1205,7 @@ func (mw *MainWindow) onRefreshSidebar() {
 		}
 		go mw.loadConnectionMeta(connID)
 	}
-	mw.status.SetText("侧边栏已刷新")
+	mw.status.SetText(tr("侧边栏已刷新"))
 }
 
 func (mw *MainWindow) collectAllIDs() []widget.TreeNodeID {
@@ -961,20 +1226,29 @@ func (mw *MainWindow) onSidebarSelected(id widget.TreeNodeID) {
 	switch kind {
 	case "conn":
 		mw.activeConnID = parts[0]
-		mw.status.SetText(fmt.Sprintf("已选择连接: %s", mw.connName(mw.activeConnID)))
+		mw.status.SetText(fmt.Sprintf(tr("已选择连接: %s"), mw.connName(mw.activeConnID)))
 		mw.sidebar.Refresh()
 	case "tbl", "view":
 		mw.activeConnID = parts[0]
-		mw.status.SetText(fmt.Sprintf("已选择: %s.%s（双击执行 SELECT）", parts[1], parts[2]))
+		mw.status.SetText(fmt.Sprintf(tr("已选择: %s.%s（双击执行 SELECT）"), parts[1], parts[2]))
 	case "db":
 		mw.activeConnID = parts[0]
-		mw.status.SetText(fmt.Sprintf("已选择数据库: %s", parts[1]))
+		mw.status.SetText(fmt.Sprintf(tr("已选择数据库: %s"), parts[1]))
 	}
 }
 
 // onTableDoubleClick 双击表/视图节点：直接填充 SELECT 并执行，结果展示在下方结果区。
 func (mw *MainWindow) onTableDoubleClick(id widget.TreeNodeID) {
 	kind, parts := parseNodeID(id)
+	// 集群节点双击：生成 cluster() 查询片段并填入编辑器
+	if kind == "cluster_node" && len(parts) >= 4 {
+		mw.activeConnID = parts[0]
+		clusterName := parts[2]
+		sqlText := fmt.Sprintf("SELECT * FROM cluster('%s', system.one) LIMIT 100", clusterName)
+		mw.editor.SetText(sqlText)
+		mw.status.SetText(fmt.Sprintf(tr("已生成集群查询: %s"), sqlText))
+		return
+	}
 	if kind != "tbl" && kind != "view" {
 		return
 	}
@@ -988,7 +1262,7 @@ func (mw *MainWindow) onTableDoubleClick(id widget.TreeNodeID) {
 	fullName := fmt.Sprintf("`%s`.`%s`", dbName, objName)
 	sqlText := fmt.Sprintf("SELECT * FROM %s LIMIT 100", fullName)
 	mw.editor.SetText(sqlText)
-	mw.status.SetText(fmt.Sprintf("正在查询: %s", sqlText))
+	mw.status.SetText(fmt.Sprintf(tr("正在查询: %s"), sqlText))
 	mw.onRunQuery()
 }
 
@@ -998,15 +1272,15 @@ func (mw *MainWindow) updateStatus() {
 	}
 	res := mw.resultTable.Result()
 	if res == nil {
-		mw.status.SetText("就绪")
+		mw.status.SetText(tr("就绪"))
 		return
 	}
 	total := mw.resultTable.FilteredRowCount()
 	actualTotal := len(res.Rows)
 	if mw.resultTable.SearchText() != "" {
-		mw.status.SetText(fmt.Sprintf("共 %d 行（搜索匹配 %d 行）", actualTotal, total))
+		mw.status.SetText(fmt.Sprintf(tr("共 %d 行（搜索匹配 %d 行）"), actualTotal, total))
 	} else {
-		mw.status.SetText(fmt.Sprintf("共 %d 行", total))
+		mw.status.SetText(fmt.Sprintf(tr("共 %d 行"), total))
 	}
 }
 
@@ -1017,10 +1291,10 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 		switch kind {
 		case "root":
 			return fyne.NewMenu("",
-				fyne.NewMenuItem("➕ 新建连接", func() { mw.connDialog.showNew() }),
-				fyne.NewMenuItem("📁 新建分组", func() { mw.connDialog.showNewFolder() }),
+				fyne.NewMenuItem(tr("➕ 新建连接"), func() { mw.connDialog.showNew() }),
+				fyne.NewMenuItem(tr("📁 新建分组"), func() { mw.connDialog.showNewFolder() }),
 				fyne.NewMenuItemSeparator(),
-				fyne.NewMenuItem("⟳ 刷新", func() { mw.onRefreshSidebar() }),
+				fyne.NewMenuItem(tr("⟳ 刷新"), func() { mw.onRefreshSidebar() }),
 			)
 		case "conn":
 			connID := parts[0]
@@ -1029,27 +1303,27 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 			idx := indexOf(list, connID)
 			var moveUp, moveDown *fyne.MenuItem
 			if idx > 0 {
-				moveUp = fyne.NewMenuItem("上移 ↑", func() { mw.moveConn(connID, -1) })
+				moveUp = fyne.NewMenuItem(tr("上移 ↑"), func() { mw.moveConn(connID, -1) })
 			}
 			if idx >= 0 && idx < len(list)-1 {
-				moveDown = fyne.NewMenuItem("下移 ↓", func() { mw.moveConn(connID, 1) })
+				moveDown = fyne.NewMenuItem(tr("下移 ↓"), func() { mw.moveConn(connID, 1) })
 			}
 			var connToggleItem *fyne.MenuItem
 			if mw.isConnConnected(connID) {
-				connToggleItem = fyne.NewMenuItem("🔌 断开连接", func() { mw.onDisconnectConn(connID) })
+				connToggleItem = fyne.NewMenuItem(tr("🔌 断开连接"), func() { mw.onDisconnectConn(connID) })
 			} else {
-				connToggleItem = fyne.NewMenuItem("⚡ 连接", func() { mw.onConnectConn(connID) })
+				connToggleItem = fyne.NewMenuItem(tr("⚡ 连接"), func() { mw.onConnectConn(connID) })
 			}
 			items := []*fyne.MenuItem{
 				connToggleItem,
-				fyne.NewMenuItem("🔄 重连", func() { mw.onReconnectConn(connID) }),
-				fyne.NewMenuItem("测试连接", func() { mw.onTestConn(connID) }),
-				fyne.NewMenuItem("编辑连接", func() { mw.connDialog.showEdit(connID) }),
-				fyne.NewMenuItem("删除连接", func() { mw.connDialog.showDelete(connID) }),
+				fyne.NewMenuItem(tr("🔄 重连"), func() { mw.onReconnectConn(connID) }),
+				fyne.NewMenuItem(tr("测试连接"), func() { mw.onTestConn(connID) }),
+				fyne.NewMenuItem(tr("编辑连接"), func() { mw.connDialog.showEdit(connID) }),
+				fyne.NewMenuItem(tr("删除连接"), func() { mw.connDialog.showDelete(connID) }),
 			}
 			moveToItems := []*fyne.MenuItem{}
 			if parentFolderID != "" {
-				moveToItems = append(moveToItems, fyne.NewMenuItem("移到根级", func() {
+				moveToItems = append(moveToItems, fyne.NewMenuItem(tr("移到根级"), func() {
 					mw.moveConnToFolder(connID, "")
 				}))
 			}
@@ -1059,12 +1333,12 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 				}
 				fid := f.ID
 				name := f.Name
-				moveToItems = append(moveToItems, fyne.NewMenuItem("移动到 "+name, func() {
+				moveToItems = append(moveToItems, fyne.NewMenuItem(fmt.Sprintf(tr("移动到 %s"), name), func() {
 					mw.moveConnToFolder(connID, fid)
 				}))
 			}
 			if len(moveToItems) > 0 {
-				items = append(items, fyne.NewMenuItem("📂 移动到分组", nil))
+				items = append(items, fyne.NewMenuItem(tr("📂 移动到分组"), nil))
 				items[len(items)-1].ChildMenu = fyne.NewMenu("", moveToItems...)
 			}
 			if moveUp != nil || moveDown != nil {
@@ -1077,7 +1351,7 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 				}
 			}
 			items = append(items, fyne.NewMenuItemSeparator(),
-				fyne.NewMenuItem("⟳ 刷新", func() { mw.onRefreshSidebar() }))
+				fyne.NewMenuItem(tr("⟳ 刷新"), func() { mw.onRefreshSidebar() }))
 			return fyne.NewMenu("", items...)
 		case "folder":
 			folderID := parts[0]
@@ -1088,16 +1362,16 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 			idx := indexOf(folderIDs, folderID)
 			var moveUp, moveDown *fyne.MenuItem
 			if idx > 0 {
-				moveUp = fyne.NewMenuItem("上移 ↑", func() { mw.moveFolder(folderID, -1) })
+				moveUp = fyne.NewMenuItem(tr("上移 ↑"), func() { mw.moveFolder(folderID, -1) })
 			}
 			if idx >= 0 && idx < len(folderIDs)-1 {
-				moveDown = fyne.NewMenuItem("下移 ↓", func() { mw.moveFolder(folderID, 1) })
+				moveDown = fyne.NewMenuItem(tr("下移 ↓"), func() { mw.moveFolder(folderID, 1) })
 			}
 			items := []*fyne.MenuItem{
-				fyne.NewMenuItem("➕ 新建连接", func() { mw.connDialog.showNew() }),
-				fyne.NewMenuItem("📁 新建分组", func() { mw.connDialog.showNewFolder() }),
-				fyne.NewMenuItem("✏️ 重命名分组", func() { mw.connDialog.showEditFolder(folderID) }),
-				fyne.NewMenuItem("🗑 删除分组", func() { mw.onDeleteFolder(folderID) }),
+				fyne.NewMenuItem(tr("➕ 新建连接"), func() { mw.connDialog.showNew() }),
+				fyne.NewMenuItem(tr("📁 新建分组"), func() { mw.connDialog.showNewFolder() }),
+				fyne.NewMenuItem(tr("✏️ 重命名分组"), func() { mw.connDialog.showEditFolder(folderID) }),
+				fyne.NewMenuItem(tr("🗑 删除分组"), func() { mw.onDeleteFolder(folderID) }),
 			}
 			if moveUp != nil || moveDown != nil {
 				items = append(items, fyne.NewMenuItemSeparator())
@@ -1109,21 +1383,26 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 				}
 			}
 			items = append(items, fyne.NewMenuItemSeparator(),
-				fyne.NewMenuItem("⟳ 刷新", func() { mw.onRefreshSidebar() }))
+				fyne.NewMenuItem(tr("⟳ 刷新"), func() { mw.onRefreshSidebar() }))
 			return fyne.NewMenu("", items...)
 		case "db":
 			connID := parts[0]
 			dbName := parts[1]
 			return fyne.NewMenu("",
-				fyne.NewMenuItem("USE 数据库", func() {
+				fyne.NewMenuItem(tr("USE 数据库"), func() {
 					mw.activeConnID = connID
 					mw.editor.SetText(fmt.Sprintf("USE `%s`", dbName))
 					mw.status.SetText(fmt.Sprintf("USE `%s`", dbName))
 				}),
-				fyne.NewMenuItem("查看所有表", func() {
+				fyne.NewMenuItem(tr("查看所有表"), func() {
 					mw.activeConnID = connID
 					mw.editor.SetText(fmt.Sprintf("SHOW TABLES FROM `%s`", dbName))
 					mw.onRunQuery()
+				}),
+				fyne.NewMenuItemSeparator(),
+				fyne.NewMenuItem(tr("在此数据库创建表..."), func() {
+					mw.activeConnID = connID
+					mw.showCreateTableDialog(dbName)
 				}),
 			)
 		case "tbl":
@@ -1144,9 +1423,13 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 					mw.activeConnID = connID
 					mw.editor.SetText(fmt.Sprintf("SHOW CREATE TABLE %s", fullName))
 				}),
+				fyne.NewMenuItem(tr("编辑表结构..."), func() {
+					mw.activeConnID = connID
+					mw.showEditTableDialog(dbName, tblName)
+				}),
 				fyne.NewMenuItem("TRUNCATE TABLE ⚠️", func() {
-					dlg := dialog.NewConfirm("确认危险操作",
-						fmt.Sprintf("确定要清空表 %s 的全部数据吗？此操作不可恢复！", fullName),
+					dlg := dialog.NewConfirm(tr("确认危险操作"),
+						fmt.Sprintf(tr("确定要清空表 %s 的全部数据吗？此操作不可恢复！"), fullName),
 						func(ok bool) {
 							if !ok {
 								return
@@ -1155,12 +1438,12 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 							mw.editor.SetText(fmt.Sprintf("TRUNCATE TABLE %s", fullName))
 							mw.onRunQuery()
 						}, mw.window)
-					dlg.SetDismissText("取消")
+					dlg.SetDismissText(tr("取消"))
 					dlg.Show()
 				}),
 				fyne.NewMenuItem("DROP TABLE ⚠️", func() {
-					dlg := dialog.NewConfirm("确认危险操作",
-						fmt.Sprintf("确定要删除表 %s 吗？此操作不可恢复！", fullName),
+					dlg := dialog.NewConfirm(tr("确认危险操作"),
+						fmt.Sprintf(tr("确定要删除表 %s 吗？此操作不可恢复！"), fullName),
 						func(ok bool) {
 							if !ok {
 								return
@@ -1169,7 +1452,7 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 							mw.editor.SetText(fmt.Sprintf("DROP TABLE IF EXISTS %s", fullName))
 							mw.onRunQuery()
 						}, mw.window)
-					dlg.SetDismissText("取消")
+					dlg.SetDismissText(tr("取消"))
 					dlg.Show()
 				}),
 			)
@@ -1206,7 +1489,7 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 func (mw *MainWindow) onTestConn(connID string) {
 	conn, err := Backend().GetConnection(connID)
 	if err != nil || conn == nil {
-		dialog.ShowError(fmt.Errorf("无法获取连接配置: %w", err), mw.window)
+		dialog.ShowError(fmt.Errorf(tr("无法获取连接配置: %w"), err), mw.window)
 		mw.setConnState(connID, connStateFailed)
 		mw.sidebar.Refresh()
 		return
@@ -1214,22 +1497,22 @@ func (mw *MainWindow) onTestConn(connID string) {
 	err = Backend().TestConnection(*conn)
 	if err != nil {
 		mw.setConnState(connID, connStateFailed)
-		dialog.ShowError(fmt.Errorf("连接失败: %w", err), mw.window)
+		dialog.ShowError(fmt.Errorf(tr("连接失败: %w"), err), mw.window)
 	} else {
 		mw.setConnState(connID, connStateConnected)
-		dialog.ShowInformation("测试连接", fmt.Sprintf("连接成功！\n连接: %s", mw.connName(connID)), mw.window)
+		dialog.ShowInformation(tr("测试连接"), fmt.Sprintf(tr("连接成功！\n连接: %s"), mw.connName(connID)), mw.window)
 	}
 	mw.refreshConnNode(connID)
 }
 
 func (mw *MainWindow) onConnectConn(connID string) {
-	mw.connectConn(connID, "连接", false)
+	mw.connectConn(connID, tr("连接"), false)
 }
 
 func (mw *MainWindow) onReconnectConn(connID string) {
 	Backend().Disconnect(connID)
 	delete(mw.dbCache, connID)
-	mw.connectConn(connID, "重连", true)
+	mw.connectConn(connID, tr("重连"), true)
 }
 
 func (mw *MainWindow) connectConn(connID, verb string, forceReload bool) {
@@ -1239,7 +1522,7 @@ func (mw *MainWindow) connectConn(connID, verb string, forceReload bool) {
 	}
 	mw.setConnState(connID, connStateConnecting)
 	mw.refreshConnNode(connID)
-	mw.status.SetText(fmt.Sprintf("正在%s: %s", verb, mw.connName(connID)))
+	mw.status.SetText(fmt.Sprintf("%s: %s", tr(verb), mw.connName(connID)))
 	if mw.sidebar == nil {
 		return
 	}
@@ -1262,19 +1545,19 @@ func (mw *MainWindow) onDisconnectConn(connID string) {
 	if mw.sidebar != nil {
 		mw.sidebar.CloseBranch("conn:" + connID)
 	}
-	mw.status.SetText(fmt.Sprintf("已断开连接: %s", mw.connName(connID)))
+	mw.status.SetText(fmt.Sprintf(tr("已断开连接: %s"), mw.connName(connID)))
 }
 
 func (mw *MainWindow) onTestActiveConn() {
 	if mw.activeConnID == "" {
-		dialog.ShowInformation("测试连接", "请先选择一个连接", mw.window)
+		dialog.ShowInformation(tr("测试连接"), tr("请先选择一个连接"), mw.window)
 		return
 	}
 	mw.onTestConn(mw.activeConnID)
 }
 
 func (mw *MainWindow) onDeleteFolder(folderID string) {
-	dlg := dialog.NewConfirm("删除分组", "确定要删除此分组吗？分组内的连接不会被删除。", func(ok bool) {
+	dlg := dialog.NewConfirm(tr("删除分组"), tr("确定要删除此分组吗？分组内的连接不会被删除。"), func(ok bool) {
 		if !ok {
 			return
 		}
@@ -1285,7 +1568,7 @@ func (mw *MainWindow) onDeleteFolder(folderID string) {
 		}
 		mw.refreshSidebar()
 	}, mw.window)
-	dlg.SetDismissText("取消")
+	dlg.SetDismissText(tr("取消"))
 	dlg.Show()
 }
 
@@ -1300,7 +1583,7 @@ func (mw *MainWindow) connName(id string) string {
 
 func (mw *MainWindow) onRunQuery() {
 	if mw.activeConnID == "" {
-		dialog.ShowInformation("提示", "请先在左侧选择一个连接", mw.window)
+		dialog.ShowInformation(tr("提示"), tr("请先在左侧选择一个连接"), mw.window)
 		return
 	}
 	if mw.activeIdx < 0 || mw.activeIdx >= len(mw.tabs) {
@@ -1312,6 +1595,10 @@ func (mw *MainWindow) onRunQuery() {
 	}
 
 	sql := mw.editor.Text
+	// 有选中文本时只执行选中部分（与旧版一致）
+	if selected := mw.editor.SelectedSQL(); selected != "" {
+		sql = selected
+	}
 	if sql == "" {
 		return
 	}
@@ -1320,7 +1607,7 @@ func (mw *MainWindow) onRunQuery() {
 	tab.QueryID = fmt.Sprintf("q-%d", time.Now().UnixNano())
 	tab.Executing = true
 	mw.refreshAppTabs()
-	mw.status.SetText("执行中...")
+	mw.status.SetText(tr("执行中..."))
 	mw.resultTable.Clear()
 	go mw.runQueryInTab(tab)
 }
@@ -1336,18 +1623,68 @@ func (mw *MainWindow) runQueryInTab(tab *QueryTab) {
 		mw.refreshAppTabs()
 		if err != nil {
 			dialog.ShowError(err, mw.window)
-			mw.status.SetText("执行失败")
+			mw.status.SetText(tr("执行失败"))
 			return
 		}
 		tab.Result = res
 		if res.Error != "" {
-			mw.status.SetText(fmt.Sprintf("错误: %s", res.Error))
+			mw.lastError = res.Error
+			mw.status.SetText(fmt.Sprintf(tr("查询失败: %s"), summarizeSQLError(res.Error)))
 		} else {
-			mw.status.SetText(fmt.Sprintf("耗时 %.1fms  行数 %d", res.ElapsedMs, len(res.Rows)))
+			mw.status.SetText(fmt.Sprintf(tr("耗时 %.1fms  行数 %d"), res.ElapsedMs, len(res.Rows)))
 			mw.resultTable.SetResult(res)
+			mw.refreshSearchScope(res)
 		}
 		mw.saveTabs()
 	})
+}
+
+// summarizeSQLError 从 ClickHouse 错误文本中提炼 Code 与一句话原因。
+func summarizeSQLError(raw string) string {
+	line := strings.TrimSpace(raw)
+	// 多行错误取第一条非空行
+	if idx := strings.IndexAny(line, "\r\n"); idx > 0 {
+		line = strings.TrimSpace(line[:idx])
+	}
+	// 解析 "Code: 60. DB::Exception: ..." 形式
+	code := ""
+	if strings.HasPrefix(line, "Code: ") {
+		rest := line[len("Code: "):]
+		if dot := strings.Index(rest, "."); dot > 0 {
+			code = strings.TrimSpace(rest[:dot])
+			line = strings.TrimSpace(rest[dot+1:])
+		}
+	}
+	line = strings.TrimPrefix(line, "DB::Exception: ")
+	// 去掉异常类的包名前缀
+	if idx := strings.Index(line, ": "); idx > 0 && strings.Contains(line[:idx], "Exception") {
+		line = line[idx+2:]
+	}
+	// 取第一句
+	if dot := strings.Index(line, ". "); dot > 0 {
+		line = line[:dot]
+	}
+	if len(line) > 100 {
+		line = line[:100] + "..."
+	}
+	if code != "" {
+		return fmt.Sprintf("[Code %s] %s", code, line)
+	}
+	return line
+}
+
+// refreshSearchScope 用最新结果列名刷新单列搜索下拉。
+func (mw *MainWindow) refreshSearchScope(res *clickhouse.QueryResult) {
+	if mw.searchScope == nil || res == nil {
+		return
+	}
+	options := []string{tr("全列")}
+	for _, c := range res.Columns {
+		options = append(options, c.Name)
+	}
+	mw.searchScope.Options = options
+	mw.searchScope.Selected = tr("全列")
+	mw.resultTable.SetSearchColumn(-1)
 }
 
 func (mw *MainWindow) onStopQuery() {
@@ -1359,33 +1696,121 @@ func (mw *MainWindow) onStopQuery() {
 		return
 	}
 	if Backend().CancelQuery(tab.QueryID) {
-		mw.status.SetText("正在取消...")
+		mw.status.SetText(tr("正在取消..."))
 	}
 }
 
-func (mw *MainWindow) onExplain() {
-	sql := strings.TrimSpace(mw.editor.Text)
-	if sql == "" {
-		dialog.ShowInformation("提示", "请先输入 SQL", mw.window)
+// runSQL 用给定的 SQL 覆盖当前标签并执行（供 EXPLAIN / 排序 / 过滤等改写场景复用）。
+// preserveResult=true 时保留旧结果直到新结果返回，避免刷新时画面闪空。
+func (mw *MainWindow) runSQL(sql string, preserveResult bool) {
+	if mw.activeConnID == "" {
+		dialog.ShowInformation(tr("提示"), tr("请先在左侧选择一个连接"), mw.window)
 		return
 	}
-	upper := strings.ToUpper(sql)
-	if strings.HasPrefix(upper, "EXPLAIN") {
-		sql = strings.TrimSpace(sql[len("EXPLAIN"):])
+	if mw.activeIdx < 0 || mw.activeIdx >= len(mw.tabs) {
+		return
 	}
-	explainSQL := "EXPLAIN " + sql
-
 	tab := mw.tabs[mw.activeIdx]
 	if tab.Executing {
 		return
 	}
-	tab.SQL = explainSQL
+	tab.SQL = sql
 	tab.QueryID = fmt.Sprintf("q-%d", time.Now().UnixNano())
 	tab.Executing = true
 	mw.refreshAppTabs()
-	mw.status.SetText("EXPLAIN 执行中...")
-	mw.resultTable.Clear()
+	mw.status.SetText(tr("执行中..."))
+	if !preserveResult {
+		mw.resultTable.Clear()
+	}
 	go mw.runQueryInTab(tab)
+}
+
+func (mw *MainWindow) onExplainWithMode(keyword string) {
+	sql := strings.TrimSpace(mw.editor.Text)
+	if sql == "" || !canExplain(sql) {
+		dialog.ShowInformation(tr("提示"), tr("请先输入一条可解释的 SELECT / WITH 查询"), mw.window)
+		return
+	}
+	explainSQL := buildExplainSQL(sql, keyword)
+	if explainSQL == "" {
+		return
+	}
+	mw.runSQL(explainSQL, false)
+}
+
+func (mw *MainWindow) onExplain() {
+	mw.onExplainWithMode("EXPLAIN")
+}
+
+// applySQLRewrite 把改写后的 SQL 写回编辑器并执行，用于排序/过滤等交互式重写。
+func (mw *MainWindow) applySQLRewrite(rewritten string, desc string) {
+	if rewritten == "" {
+		dialog.ShowInformation(tr("提示"), tr("当前 SQL 不支持")+desc, mw.window)
+		return
+	}
+	mw.editor.SetText(rewritten)
+	mw.pageOffset = 0
+	mw.runSQL(rewritten, true)
+	mw.status.SetText(fmt.Sprintf(tr("%s，已重新执行"), desc))
+}
+
+// showQuerySettings 配置查询结果行数上限（后端 config/settings.go 已实现持久化）。
+func (mw *MainWindow) showQuerySettings() {
+	settings, err := Backend().GetSettings()
+	if err != nil {
+		dialog.ShowError(err, mw.window)
+		return
+	}
+	entry := widget.NewEntry()
+	entry.SetText(strconv.Itoa(settings.QueryRowLimit))
+	unlimited := widget.NewCheck(tr("不限制（慎用，超大结果可能拖垮界面）"), nil)
+	unlimited.SetChecked(settings.QueryRowLimit == config.RowLimitUnlimited)
+
+	dialog.ShowForm(tr("查询设置"), tr("保存"), tr("取消"), []*widget.FormItem{
+		{Text: tr("行数上限（100 - 1000000）"), Widget: entry},
+		{Text: "", Widget: unlimited},
+	}, func(ok bool) {
+		if !ok {
+			return
+		}
+		limit := 0
+		if !unlimited.Checked {
+			var err error
+			limit, err = strconv.Atoi(strings.TrimSpace(entry.Text))
+			if err != nil {
+				dialog.ShowInformation(tr("提示"), tr("请输入合法数字"), mw.window)
+				return
+			}
+		}
+		current, _ := Backend().GetSettings()
+		current.QueryRowLimit = limit
+		if _, err := Backend().SaveSettings(current); err != nil {
+			dialog.ShowError(err, mw.window)
+			return
+		}
+		mw.status.SetText(tr("查询设置已保存"))
+	}, mw.window)
+}
+
+func (mw *MainWindow) showCustomRefreshDialog() {
+	entry := widget.NewEntry()
+	entry.SetPlaceHolder(tr("间隔秒数（1 - 86400）"))
+	dialog.ShowForm(tr("自定义定时刷新"), tr("应用"), tr("取消"), []*widget.FormItem{
+		{Text: tr("秒数"), Widget: entry},
+	}, func(ok bool) {
+		if !ok {
+			return
+		}
+		sec, err := strconv.Atoi(strings.TrimSpace(entry.Text))
+		if err != nil || sec < 1 || sec > 86400 {
+			dialog.ShowInformation(tr("提示"), tr("请输入 1 - 86400 之间的整数秒数"), mw.window)
+			return
+		}
+		if mw.autoRefresh != nil {
+			mw.onToggleAutoRefresh(0)
+		}
+		mw.onToggleAutoRefresh(sec)
+	}, mw.window)
 }
 
 func (mw *MainWindow) onToggleAutoRefresh(intervalSec int) {
@@ -1393,7 +1818,7 @@ func (mw *MainWindow) onToggleAutoRefresh(intervalSec int) {
 		mw.refreshStop <- struct{}{}
 		mw.autoRefresh.Stop()
 		mw.autoRefresh = nil
-		mw.status.SetText("定时刷新已停止")
+		mw.status.SetText(tr("定时刷新已停止"))
 		return
 	}
 	if intervalSec <= 0 {
@@ -1401,7 +1826,7 @@ func (mw *MainWindow) onToggleAutoRefresh(intervalSec int) {
 	}
 	mw.refreshStop = make(chan struct{})
 	mw.autoRefresh = time.NewTicker(time.Duration(intervalSec) * time.Second)
-	mw.status.SetText(fmt.Sprintf("定时刷新已启用（每 %d 秒）", intervalSec))
+	mw.status.SetText(fmt.Sprintf(tr("定时刷新已启用（每 %d 秒）"), intervalSec))
 	go func() {
 		for {
 			select {
@@ -1422,53 +1847,291 @@ func (mw *MainWindow) onCellEdit(col, row int) {
 	tableEntry := widget.NewEntry()
 	tableEntry.SetText(mw.guessTargetTable())
 
+	colLabel := res.Columns[col].Name
 	var oldVal string
-	if row < len(res.Rows) && col < len(res.Rows[row]) {
-		oldVal = fmt.Sprintf("%v", res.Rows[row][col])
+	if col < len(res.Rows[row]) {
+		oldVal = cellToString(res.Rows[row][col])
 	}
 	valEntry := widget.NewEntry()
 	valEntry.SetText(oldVal)
 
-	typeEntry := widget.NewSelect([]string{"String", "Number", "DateTime"}, func(_ string) {})
-	typeEntry.Selected = "String"
+	typeEntry := widget.NewSelect([]string{tr("自动"), tr("字符串"), tr("数值"), tr("日期时间")}, nil)
+	typeEntry.Selected = tr("自动")
 
-	colLabel := res.Columns[col].Name
+	// 定位列：默认自动（主键 → 唯一列 → 全列），可由用户手动指定。
+	keyChoices := []string{tr("自动（主键 / 唯一列 / 全列）")}
+	for _, c := range res.Columns {
+		keyChoices = append(keyChoices, c.Name)
+	}
+	keySelect := widget.NewSelect(keyChoices, nil)
+	keySelect.Selected = keyChoices[0]
+	strategyLabel := widget.NewLabel("")
+	updateStrategy := func() {
+		strategyLabel.SetText(tr("定位策略：") + mw.describeKeyStrategy(res.Rows[row], keySelect.Selected == keyChoices[0], ""))
+	}
+	updateStrategy()
+	keySelect.OnChanged = func(string) { updateStrategy() }
 
 	content := container.NewVBox(
-		widget.NewLabel(fmt.Sprintf("修改 %s", colLabel)),
+		widget.NewLabel(fmt.Sprintf(tr("修改 %s"), colLabel)),
 		widget.NewForm(
-			&widget.FormItem{Text: "目标表", Widget: tableEntry},
-			&widget.FormItem{Text: "新值", Widget: valEntry},
-			&widget.FormItem{Text: "值类型", Widget: typeEntry},
+			&widget.FormItem{Text: tr("目标表"), Widget: tableEntry},
+			&widget.FormItem{Text: tr("新值"), Widget: valEntry},
+			&widget.FormItem{Text: tr("值类型"), Widget: typeEntry},
+			&widget.FormItem{Text: tr("定位列"), Widget: keySelect},
 		),
+		strategyLabel,
 	)
 
-	dlg := dialog.NewCustom("生成 ALTER UPDATE", "生成 SQL", content, mw.window)
-	dlg.Resize(fyne.NewSize(420, 240))
-	dlg.SetOnClosed(func() {
-		if tableEntry.Text == "" {
+	dlg := dialog.NewCustomConfirm(tr("编辑单元格"), tr("加入待提交"), tr("取消"), content, func(ok bool) {
+		if !ok || tableEntry.Text == "" {
 			return
 		}
-		newVal := valEntry.Text
-		switch typeEntry.Selected {
-		case "Number":
-			mw.editor.SetText(fmt.Sprintf(
-				"ALTER TABLE %s UPDATE %s = %v WHERE %s = %s",
-				tableEntry.Text, colLabel, newVal, colLabel, oldVal,
-			))
-		case "DateTime":
-			mw.editor.SetText(fmt.Sprintf(
-				"ALTER TABLE %s UPDATE %s = toDateTime('%s') WHERE %s = '%s'",
-				tableEntry.Text, colLabel, newVal, colLabel, oldVal,
-			))
-		default:
-			mw.editor.SetText(fmt.Sprintf(
-				"ALTER TABLE %s UPDATE %s = '%s' WHERE %s = '%s'",
-				tableEntry.Text, colLabel, newVal, colLabel, oldVal,
-			))
+		newVal := strings.TrimSpace(valEntry.Text)
+		if newVal == oldVal {
+			return // 值未变化，不入队
 		}
-	})
+		valueSQL := sqlLiteralValueForEdit(newVal, typeEntry.Selected)
+		where := mw.buildWhereClause(res, row, keySelect.Selected == keyChoices[0], keySelect.Selected)
+		if where == "" {
+			dialog.ShowInformation(tr("提示"), tr("无法生成 WHERE 条件，请检查定位列"), mw.window)
+			return
+		}
+		sql := fmt.Sprintf("ALTER TABLE %s UPDATE %s = %s WHERE %s SETTINGS mutations_sync = 2",
+			tableEntry.Text, quoteColumn(colLabel), valueSQL, where)
+		mw.addPendingEdit(pendingEdit{
+			row: row, col: col, oldValue: oldVal, newValue: newVal,
+			table: tableEntry.Text, column: colLabel, sql: sql,
+		})
+		mw.status.SetText(fmt.Sprintf(tr("已加入待提交（%d 项）"), len(mw.pendingEdits)))
+	}, mw.window)
+	dlg.Resize(fyne.NewSize(480, 300))
 	dlg.Show()
+}
+
+// addPendingEdit 加入待提交队列；同一单元格重复编辑时替换旧记录。
+func (mw *MainWindow) addPendingEdit(edit pendingEdit) {
+	for i := range mw.pendingEdits {
+		if mw.pendingEdits[i].row == edit.row && mw.pendingEdits[i].col == edit.col {
+			mw.pendingEdits[i] = edit
+			mw.updatePendingBar()
+			return
+		}
+	}
+	mw.pendingEdits = append(mw.pendingEdits, edit)
+	mw.updatePendingBar()
+}
+
+// updatePendingBar 刷新待提交条显示。
+func (mw *MainWindow) updatePendingBar() {
+	n := len(mw.pendingEdits)
+	if mw.pendingLabel != nil {
+		mw.pendingLabel.SetText(fmt.Sprintf(mw.tr.PendingFmt, n))
+	}
+	if mw.resultTable != nil {
+		mw.resultTable.SetPendingEdits(mw.pendingEdits)
+	}
+	if mw.pendingBar == nil {
+		return
+	}
+	if n > 0 {
+		mw.pendingBar.Show()
+	} else {
+		mw.pendingBar.Hide()
+	}
+}
+
+// discardPendingEdits 清空待提交队列（撤销所有未应用的修改）。
+func (mw *MainWindow) discardPendingEdits() {
+	if len(mw.pendingEdits) == 0 {
+		return
+	}
+	n := len(mw.pendingEdits)
+	mw.pendingEdits = nil
+	mw.updatePendingBar()
+	mw.status.SetText(fmt.Sprintf(tr("已撤销 %d 项待提交修改"), n))
+}
+
+// fillPendingEditsToEditor 把待提交的 ALTER 语句填入编辑器，供手动检查/执行。
+func (mw *MainWindow) fillPendingEditsToEditor() {
+	if len(mw.pendingEdits) == 0 {
+		return
+	}
+	stmts := make([]string, 0, len(mw.pendingEdits))
+	for _, p := range mw.pendingEdits {
+		stmts = append(stmts, p.sql)
+	}
+	mw.editor.SetText(strings.Join(stmts, "\n"))
+	mw.status.SetText(fmt.Sprintf(tr("已将 %d 条 ALTER 语句填入编辑器"), len(stmts)))
+}
+
+// applyPendingEdits 批量应用待提交修改，失败项保留在队列中。
+func (mw *MainWindow) applyPendingEdits() {
+	if len(mw.pendingEdits) == 0 {
+		return
+	}
+	if mw.activeConnID == "" {
+		dialog.ShowInformation(tr("提示"), tr("请先选择连接"), mw.window)
+		return
+	}
+	stmts := make([]string, 0, len(mw.pendingEdits))
+	for _, p := range mw.pendingEdits {
+		stmts = append(stmts, p.sql)
+	}
+	preview := strings.Join(stmts, "\n")
+	if len(preview) > 1600 {
+		preview = preview[:1600] + tr("\n...（更多语句已省略）")
+	}
+	content := container.NewVBox(
+		widget.NewLabel(fmt.Sprintf(tr("即将执行 %d 条 ALTER UPDATE："), len(stmts))),
+		widget.NewLabel(preview),
+	)
+	dlg := dialog.NewCustomConfirm(tr("应用待提交修改"), tr("应用"), tr("取消"),
+		container.NewScroll(content), func(ok bool) {
+			if !ok {
+				return
+			}
+			res, err := Backend().ExecuteBatch(mw.activeConnID, stmts)
+			if err != nil {
+				dialog.ShowError(fmt.Errorf(tr("应用失败：%w"), err), mw.window)
+				mw.status.SetText(tr("应用失败"))
+				return
+			}
+			// 只移除执行成功的项，失败/跳过的项留在待提交条里，便于修正后重试。
+			keep := make([]pendingEdit, 0)
+			for i, st := range res.Statements {
+				if st.Error != "" && i < len(mw.pendingEdits) {
+					keep = append(keep, mw.pendingEdits[i])
+				}
+			}
+			if len(res.Statements) == 0 && res.Failed == 0 {
+				keep = nil // 后端没返回逐条结果时按全部成功处理
+			}
+			mw.pendingEdits = keep
+			mw.updatePendingBar()
+			if res.Failed > 0 {
+				dialog.ShowInformation(tr("部分失败"), fmt.Sprintf(tr("成功 %d 项，失败 %d 项；失败项已保留在待提交队列。"), res.Ok, res.Failed), mw.window)
+			} else {
+				mw.status.SetText(fmt.Sprintf(tr("已应用 %d 项修改（%.1fms）"), res.Ok, res.ElapsedMs))
+			}
+			mw.onRunQuery() // 刷新结果，反映已应用的修改
+		}, mw.window)
+	dlg.Resize(fyne.NewSize(720, 420))
+	dlg.Show()
+}
+
+// describeKeyStrategy 描述当前定位列策略（用于 UI 提示）。
+func (mw *MainWindow) describeKeyStrategy(row []interface{}, automatic bool, manual string) string {
+	if !automatic {
+		return fmt.Sprintf(tr("手动指定列 %s"), quoteColumn(manual))
+	}
+	if len(row) == 0 {
+		return tr("无可用列")
+	}
+	// 简化判断：若存在非空且全行唯一的值则优先（真实主键需查 schema，此处以数据特征近似）
+	return tr("自动：优先非空唯一列，否则使用全部列")
+}
+
+// buildWhereClause 按定位策略生成 WHERE 条件。
+func (mw *MainWindow) buildWhereClause(res *clickhouse.QueryResult, row int, automatic bool, manual string) string {
+	if row < 0 || row >= len(res.Rows) {
+		return ""
+	}
+	rowData := res.Rows[row]
+	var indices []int
+	if !automatic {
+		for i, c := range res.Columns {
+			if c.Name == manual {
+				indices = append(indices, i)
+				break
+			}
+		}
+	} else {
+		// 优先主键列
+		for i, c := range res.Columns {
+			if c.IsPrimary {
+				indices = append(indices, i)
+			}
+		}
+		// 否则找第一个非空且在该结果集中值唯一的列（近似）
+		if len(indices) == 0 && len(res.Rows) > 0 {
+			for i := range res.Columns {
+				if i >= len(rowData) || rowData[i] == nil {
+					continue
+				}
+				val := cellToString(rowData[i])
+				unique := true
+				for _, other := range res.Rows {
+					if i < len(other) && cellToString(other[i]) == val {
+						unique = false
+						break
+					}
+				}
+				if unique {
+					indices = []int{i}
+					break
+				}
+			}
+		}
+		// 退化：全部列
+		if len(indices) == 0 {
+			for i := range res.Columns {
+				indices = append(indices, i)
+			}
+		}
+	}
+	var parts []string
+	for _, i := range indices {
+		if i >= len(rowData) {
+			continue
+		}
+		parts = append(parts, quoteColumn(res.Columns[i].Name)+" = "+sqlLiteral(rowData[i]))
+	}
+	return strings.Join(parts, " AND ")
+}
+
+func sqlLiteralValueForEdit(text, kind string) string {
+	switch kind {
+	case tr("数值"):
+		return text
+	case tr("日期时间"):
+		return "toDateTime('" + strings.ReplaceAll(text, "'", "''") + "')"
+	case tr("字符串"):
+		return escapeSQLString(text)
+	default:
+		// 自动：数字字面量不加引号
+		if _, err := strconv.ParseFloat(text, 64); err == nil {
+			return text
+		}
+		return escapeSQLString(text)
+	}
+}
+
+// showFilterDialog 按值过滤对话框：选择操作符 + 生成 WHERE 条件重跑。
+func (mw *MainWindow) showFilterDialog(colName string, value interface{}, currentSQL string) {
+	opSelect := widget.NewSelect([]string{"=", "!=", ">", ">=", "<", "<=", "LIKE", "NOT LIKE"}, nil)
+	opSelect.Selected = "="
+	valueEntry := widget.NewEntry()
+	valueEntry.SetText(cellToString(value))
+
+	dialog.ShowForm(fmt.Sprintf(tr("按 %s 过滤"), colName), tr("应用"), tr("取消"), []*widget.FormItem{
+		{Text: tr("操作符"), Widget: opSelect},
+		{Text: tr("值"), Widget: valueEntry},
+	}, func(ok bool) {
+		if !ok {
+			return
+		}
+		var op filterOp
+		for _, item := range filterOpLabels {
+			if item.label == opSelect.Selected {
+				op = item.op
+				break
+			}
+		}
+		expr := filterExpression(colName, op, strings.TrimSpace(valueEntry.Text), false)
+		rewritten := appendWhere(currentSQL, []string{expr})
+		mw.applySQLRewrite(rewritten, fmt.Sprintf(tr("已按 %s 过滤"), colName))
+	}, mw.window)
 }
 
 func (mw *MainWindow) onResultTableRightClick(col, row int, pos fyne.Position) {
@@ -1484,34 +2147,89 @@ func (mw *MainWindow) onResultTableRightClick(col, row int, pos fyne.Position) {
 	rowTSV := rowToTSV(res.Rows[row])
 	tableName := mw.guessTargetTable()
 	insertSQL := buildInsertSQL(res.Columns, res.Rows[row], tableName)
+	colName := res.Columns[col].Name
+	currentSQL := mw.editor.Text
 
 	clipboard := mw.window.Clipboard()
 
 	menu := fyne.NewMenu("",
-		fyne.NewMenuItem("复制单元格", func() {
+		fyne.NewMenuItem(tr("复制单元格"), func() {
 			clipboard.SetContent(cellVal)
 		}),
-		fyne.NewMenuItem("复制为 SQL 字面量", func() {
+		fyne.NewMenuItem(tr("复制为 SQL 字面量"), func() {
 			clipboard.SetContent(sqlLiteral(res.Rows[row][col]))
 		}),
 		fyne.NewMenuItemSeparator(),
-		fyne.NewMenuItem("复制整行 (TSV)", func() {
+		fyne.NewMenuItem(tr("复制整行 (TSV)"), func() {
 			clipboard.SetContent(rowTSV)
 		}),
-		fyne.NewMenuItem("复制整行 (INSERT)", func() {
+		fyne.NewMenuItem(tr("复制整行 (INSERT)"), func() {
 			clipboard.SetContent(insertSQL)
 		}),
+		fyne.NewMenuItem(tr("复制此列全部值"), func() {
+			var vals []string
+			for _, r := range res.Rows {
+				if col < len(r) {
+					vals = append(vals, cellToString(r[col]))
+				}
+			}
+			clipboard.SetContent(strings.Join(vals, "\n"))
+			mw.status.SetText(fmt.Sprintf(tr("已复制 %d 个值"), len(vals)))
+		}),
+		fyne.NewMenuItem(tr("复制此列去重值"), func() {
+			seen := make(map[string]bool)
+			var vals []string
+			for _, r := range res.Rows {
+				if col < len(r) {
+					v := cellToString(r[col])
+					if !seen[v] {
+						seen[v] = true
+						vals = append(vals, v)
+					}
+				}
+			}
+			clipboard.SetContent(strings.Join(vals, "\n"))
+			mw.status.SetText(fmt.Sprintf(tr("已复制 %d 个去重值"), len(vals)))
+		}),
 		fyne.NewMenuItemSeparator(),
-		fyne.NewMenuItem(fmt.Sprintf("在编辑器生成 UPDATE（%s）", res.Columns[col].Name), func() {
-			colLabel := res.Columns[col].Name
-			oldLiteral := sqlLiteral(res.Rows[row][col])
+		fyne.NewMenuItem(fmt.Sprintf(tr("按 %s 升序"), colName), func() {
+			mw.applySQLRewrite(appendSort(currentSQL, []sortCondition{{Column: colName}}), fmt.Sprintf(tr("已按 %s 升序"), colName))
+		}),
+		fyne.NewMenuItem(fmt.Sprintf(tr("按 %s 降序"), colName), func() {
+			mw.applySQLRewrite(appendSort(currentSQL, []sortCondition{{Column: colName, Desc: true}}), fmt.Sprintf(tr("已按 %s 降序"), colName))
+		}),
+		fyne.NewMenuItem(tr("按此值过滤..."), func() {
+			mw.showFilterDialog(colName, res.Rows[row][col], currentSQL)
+		}),
+		fyne.NewMenuItemSeparator(),
+		fyne.NewMenuItem(tr("隐藏此列"), func() {
+			if !mw.resultTable.ToggleColumnHidden(col) {
+				dialog.ShowInformation(tr("提示"), tr("至少需要保留一列可见"), mw.window)
+			}
+		}),
+		fyne.NewMenuItem(tr("改写 SQL 删除此列"), func() {
+			dialog.ShowConfirm(tr("改写 SQL"), fmt.Sprintf(tr("从 SELECT 投影中删除列 %q 并重新执行？"), colName), func(ok bool) {
+				if !ok {
+					return
+				}
+				// 简化实现：在 SELECT 后显式列出除该列外的可见列
+				var names []string
+				for ci, c := range res.Columns {
+					if ci != col {
+						names = append(names, quoteColumn(c.Name))
+					}
+				}
+				rewritten := rewriteSelectProjection(currentSQL, names)
+				mw.applySQLRewrite(rewritten, fmt.Sprintf(tr("已从 SQL 删除列 %s"), colName))
+			}, mw.window)
+		}),
+		fyne.NewMenuItemSeparator(),
+		fyne.NewMenuItem(fmt.Sprintf(tr("在编辑器生成 UPDATE（%s）"), colName), func() {
 			var whereParts []string
 			for ci, cv := range res.Rows[row] {
-				colName := res.Columns[ci].Name
-				whereParts = append(whereParts, fmt.Sprintf("`%s` = %s", colName, sqlLiteral(cv)))
+				whereParts = append(whereParts, fmt.Sprintf("`%s` = %s", res.Columns[ci].Name, sqlLiteral(cv)))
 			}
-			sql := fmt.Sprintf("ALTER TABLE `%s` UPDATE `%s` = <新值> WHERE %s", tableName, colLabel, strings.Join(whereParts, " AND "))
-			_ = oldLiteral
+			sql := fmt.Sprintf(tr("ALTER TABLE `%s` UPDATE `%s` = <新值> WHERE %s"), tableName, colName, strings.Join(whereParts, " AND "))
 			mw.editor.SetText(sql)
 		}),
 	)
@@ -1558,16 +2276,66 @@ func (mw *MainWindow) onNewTab() {
 	mw.appTabs.SelectIndex(len(mw.tabs) - 1)
 }
 
+func (mw *MainWindow) onRenameTab() {
+	if mw.activeIdx < 0 || mw.activeIdx >= len(mw.tabs) {
+		return
+	}
+	entry := widget.NewEntry()
+	entry.SetText(mw.tabs[mw.activeIdx].Title)
+	dialog.ShowForm(tr("重命名标签"), tr("保存"), tr("取消"), []*widget.FormItem{
+		{Text: tr("标题"), Widget: entry},
+	}, func(ok bool) {
+		if !ok || entry.Text == "" {
+			return
+		}
+		mw.tabs[mw.activeIdx].Title = entry.Text
+		mw.refreshAppTabs()
+		mw.saveTabs()
+	}, mw.window)
+}
+
+func (mw *MainWindow) onCloseTab() {
+	if len(mw.tabs) <= 1 {
+		dialog.ShowInformation(tr("提示"), tr("至少需要保留一个标签"), mw.window)
+		return
+	}
+	if mw.activeIdx < 0 || mw.activeIdx >= len(mw.tabs) {
+		return
+	}
+	tab := mw.tabs[mw.activeIdx]
+	if tab.QueryID != "" {
+		Backend().CancelQuery(tab.QueryID)
+	}
+	mw.tabs = append(mw.tabs[:mw.activeIdx], mw.tabs[mw.activeIdx+1:]...)
+	mw.tabItems = append(mw.tabItems[:mw.activeIdx], mw.tabItems[mw.activeIdx+1:]...)
+	if mw.activeIdx >= len(mw.tabs) {
+		mw.activeIdx = len(mw.tabs) - 1
+	}
+	mw.refreshAppTabs()
+	mw.appTabs.SelectIndex(mw.activeIdx)
+	mw.restoreActiveTab()
+	mw.saveTabs()
+}
+
 func (mw *MainWindow) onTabSelected(idx int) {
 	if idx == mw.activeIdx {
 		return
 	}
-	if mw.activeIdx >= 0 && mw.activeIdx < len(mw.tabs) {
-		mw.tabs[mw.activeIdx].SQL = mw.editor.Text
-	}
+	mw.saveEditorState() // 离开前保存 SQL + 滚动 + 光标
 	mw.activeIdx = idx
 	mw.restoreActiveTab()
 	mw.saveTabs()
+}
+
+// saveEditorState 保存当前标签的编辑器状态。
+func (mw *MainWindow) saveEditorState() {
+	if mw.activeIdx < 0 || mw.activeIdx >= len(mw.tabs) {
+		return
+	}
+	tab := mw.tabs[mw.activeIdx]
+	tab.SQL = mw.editor.Text
+	tab.ScrollOffset = mw.editor.ScrollOffset()
+	tab.CursorOffset = mw.editor.CursorOffset()
 }
 
 func (mw *MainWindow) restoreActiveTab() {
@@ -1576,19 +2344,21 @@ func (mw *MainWindow) restoreActiveTab() {
 	}
 	tab := mw.tabs[mw.activeIdx]
 	mw.editor.SetText(tab.SQL)
+	mw.editor.SetScrollOffset(tab.ScrollOffset)
+	mw.editor.SetCursorOffset(tab.CursorOffset)
 	if tab.Result != nil {
 		mw.resultTable.SetResult(tab.Result)
-		mw.status.SetText(fmt.Sprintf("耗时 %.1fms  行数 %d", tab.Result.ElapsedMs, len(tab.Result.Rows)))
+		mw.status.SetText(fmt.Sprintf(tr("耗时 %.1fms  行数 %d"), tab.Result.ElapsedMs, len(tab.Result.Rows)))
 	} else {
 		mw.resultTable.Clear()
-		mw.status.SetText("就绪")
+		mw.status.SetText(tr("就绪"))
 	}
 }
 
 func (mw *MainWindow) loadTabs() {
 	tf, err := Backend().GetTabs()
 	if err != nil || len(tf.Tabs) == 0 {
-		mw.tabs = []*QueryTab{NewQueryTab("-- Ctrl+Enter 执行查询\nSELECT 1")}
+		mw.tabs = []*QueryTab{NewQueryTab(tr("-- Ctrl+Enter 执行查询\nSELECT 1"))}
 		mw.activeIdx = 0
 		return
 	}
@@ -1599,9 +2369,7 @@ func (mw *MainWindow) loadTabs() {
 }
 
 func (mw *MainWindow) saveTabs() {
-	if mw.activeIdx >= 0 && mw.activeIdx < len(mw.tabs) {
-		mw.tabs[mw.activeIdx].SQL = mw.editor.Text
-	}
+	mw.saveEditorState()
 	tf := tabsToConfig(mw.tabs, mw.activeIdx)
 	_ = Backend().SaveTabs(tf)
 }
@@ -1669,13 +2437,13 @@ func (mw *MainWindow) onClearEditor() {
 	if strings.TrimSpace(mw.editor.Text) == "" {
 		return
 	}
-	confirm := dialog.NewConfirm("清空编辑器", "确定要清空当前 SQL 吗？", func(ok bool) {
+	confirm := dialog.NewConfirm(tr("清空编辑器"), tr("确定要清空当前 SQL 吗？"), func(ok bool) {
 		if ok {
 			mw.editor.SetText("")
 		}
 	}, mw.window)
-	confirm.SetConfirmText("清空")
-	confirm.SetDismissText("取消")
+	confirm.SetConfirmText(tr("清空"))
+	confirm.SetDismissText(tr("取消"))
 	confirm.Show()
 }
 

@@ -3,8 +3,73 @@ package fyneapp
 import (
 	"testing"
 
+	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
 )
+
+func TestMultiCursorSyncEdit(t *testing.T) {
+	_ = test.NewApp()
+	e := newSQLEditor()
+	_ = e.EditorObject()
+
+	e.SetText("SELECT a FROM t")
+	e.SetCursorOffset(14) // 在 't' 前
+	e.AddCursorHere()     // 额外光标 1
+	e.SetCursorOffset(7)  // 主光标在 'a' 前
+
+	if e.MultiCursorCount() != 1 {
+		t.Fatalf("额外光标数不符: %d", e.MultiCursorCount())
+	}
+	e.insertAtAllCursors('x')
+	if got, want := e.Entry.Text, "SELECT xa FROM xt"; got != want {
+		t.Fatalf("同步插入结果不符: got=%q want=%q", got, want)
+	}
+	if got := e.Entry.CursorTextOffset(); got != 8 {
+		t.Fatalf("主光标位置不符: %d", got)
+	}
+	if got := e.extraCursors[0]; got != 16 {
+		t.Fatalf("额外光标位置不符: %d", got)
+	}
+
+	e.deleteAtAllCursors()
+	if got, want := e.Entry.Text, "SELECT a FROM t"; got != want {
+		t.Fatalf("同步退格结果不符: got=%q want=%q", got, want)
+	}
+	e.ClearCursors()
+	if e.MultiCursorCount() != 0 {
+		t.Fatal("ClearCursors 未清空")
+	}
+}
+
+func TestEditorCursorAndScrollRestore(t *testing.T) {
+	_ = test.NewApp()
+	e := newSQLEditor()
+	_ = e.EditorObject()
+
+	sql := "SELECT 1;\nSELECT * FROM t WHERE id = 1\nORDER BY id"
+	e.SetText(sql)
+
+	// 恢复到第 2 行中间位置（rune 偏移 20）
+	const want = 20
+	e.SetCursorOffset(want)
+	if got := e.CursorOffset(); got != want {
+		t.Fatalf("光标偏移不符: 期望=%d 实际=%d (row=%d col=%d)", want, got, e.Entry.CursorRow, e.Entry.CursorColumn)
+	}
+	if e.Entry.CursorRow != 1 {
+		t.Fatalf("光标行不符: 期望=1 实际=%d", e.Entry.CursorRow)
+	}
+
+	// 越界值应被夹到文本末尾
+	e.SetCursorOffset(10000)
+	if got := e.CursorOffset(); got != len([]rune(sql)) {
+		t.Fatalf("光标未夹到末尾: 期望=%d 实际=%d", len([]rune(sql)), got)
+	}
+
+	e.SetScrollOffset(fyne.NewPos(0, 12))
+	if got := e.ScrollOffset(); got.Y != 12 {
+		t.Fatalf("滚动位置不符: 期望=12 实际=%v", got)
+	}
+}
 
 func TestSQLGridTextRoundTrip(t *testing.T) {
 	_ = test.NewApp()

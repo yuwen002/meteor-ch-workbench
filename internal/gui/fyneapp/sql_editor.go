@@ -3,6 +3,7 @@ package fyneapp
 import (
 	"image/color"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 	"unsafe"
@@ -20,6 +21,7 @@ type sqlEditor struct {
 	*widget.Entry
 
 	view       *widget.TextGrid
+	scroll     *container.Scroll // 外层统一滚动容器（Entry 与着色层共享）
 	codeTheme  *container.ThemeOverride
 	inputTheme *container.ThemeOverride
 	entryTheme transparentEntryTheme
@@ -33,6 +35,10 @@ type sqlEditor struct {
 	popup     *widget.PopUp
 	popupList *widget.List
 	items     []completionItem
+
+	// 多光标模拟：Fyne Entry 不支持原生多光标，这里保存额外光标的 rune 偏移，
+	// 输入字符时在所有光标位置同步插入。Ctrl+D 添加，Esc 取消。
+	extraCursors []int
 
 	stopFixer chan struct{}
 }
@@ -73,12 +79,187 @@ func (e *sqlEditor) EditorObject() fyne.CanvasObject {
 	e.inputTheme = container.NewThemeOverride(e.Entry, e.entryTheme)
 
 	content := container.NewStack(e.codeTheme, e.inputTheme)
-	scroll := container.NewScroll(content)
+	e.scroll = container.NewScroll(content)
 
 	e.stopFixer = make(chan struct{})
 	go e.themeFixerLoop()
 
-	return scroll
+	return e.scroll
+}
+
+// ScrollOffset 返回编辑器当前滚动位置。
+func (e *sqlEditor) ScrollOffset() fyne.Position {
+	if e.scroll == nil {
+		return fyne.Position{}
+	}
+	return e.scroll.Offset
+}
+
+// SetScrollOffset 恢复编辑器滚动位置。
+func (e *sqlEditor) SetScrollOffset(pos fyne.Position) {
+	if e.scroll == nil {
+		return
+	}
+	e.scroll.ScrollToOffset(pos)
+}
+
+// CursorOffset 返回光标在文本中的 rune 偏移。
+func (e *sqlEditor) CursorOffset() int {
+	return e.Entry.CursorTextOffset()
+}
+
+// SetCursorOffset 恢复光标位置。Fyne 没有公开的 setter，直接设置公开字段并
+// 同步内部 selectable 状态，避免光标渲染与输入锚点错位。
+func (e *sqlEditor) SetCursorOffset(offset int) {
+	text := []rune(e.Entry.Text)
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(text) {
+		offset = len(text)
+	}
+	row, col := 0, 0
+	for i := 0; i < offset; i++ {
+		if text[i] == '\n' {
+			row++
+			col = 0
+		} else {
+			col++
+		}
+	}
+	e.Entry.CursorRow, e.Entry.CursorColumn = row, col
+	syncEntrySelectable(e.Entry, row, col)
+	e.Entry.Refresh()
+}
+
+// syncEntrySelectable 把光标/选区锚点同步到 Entry 内部 selectable。
+// Fyne 的 Entry 只暴露 CursorRow/CursorColumn，改变它们不会自动刷新内部选区。
+func syncEntrySelectable(entry *widget.Entry, row, col int) {
+	if entry == nil {
+		return
+	}
+	v := reflect.ValueOf(entry).Elem().FieldByName("sel")
+	if !v.IsValid() || v.Kind() != reflect.Ptr || v.IsNil() {
+		return
+	}
+	sel := reflect.NewAt(v.Type(), unsafe.Pointer(v.UnsafeAddr())).Elem().Elem()
+	for name, val := range map[string]int{
+		"cursorRow": row, "cursorColumn": col,
+		"selectRow": row, "selectColumn": col,
+	} {
+		f := sel.FieldByName(name)
+		if !f.IsValid() {
+			continue
+		}
+		reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().SetInt(int64(val))
+	}
+}
+
+// AddCursorHere 在当前光标处添加一个额外光标（Ctrl+D）。
+func (e *sqlEditor) AddCursorHere() {
+	pos := e.Entry.CursorTextOffset()
+	for _, p := range e.extraCursors {
+		if p == pos {
+			return
+		}
+	}
+	e.extraCursors = append(e.extraCursors, pos)
+	sort.Ints(e.extraCursors)
+	e.refreshView() // 重新着色以显示光标标记
+}
+
+// ClearCursors 取消所有额外光标（Esc 或方向键）。
+func (e *sqlEditor) ClearCursors() {
+	if len(e.extraCursors) == 0 {
+		return
+	}
+	e.extraCursors = nil
+	e.refreshView()
+}
+
+// MultiCursorCount 返回额外光标数量。
+func (e *sqlEditor) MultiCursorCount() int { return len(e.extraCursors) }
+
+type cursorMark struct {
+	pos   int
+	extra bool
+}
+
+func (e *sqlEditor) allCursorMarks() []cursorMark {
+	marks := []cursorMark{{pos: e.Entry.CursorTextOffset()}}
+	for _, p := range e.extraCursors {
+		marks = append(marks, cursorMark{pos: p, extra: true})
+	}
+	sort.Slice(marks, func(i, j int) bool { return marks[i].pos < marks[j].pos })
+	return marks
+}
+
+// insertAtAllCursors 在所有光标位置同步插入字符。
+func (e *sqlEditor) insertAtAllCursors(r rune) {
+	marks := e.allCursorMarks()
+	runes := []rune(e.Entry.Text)
+	var out strings.Builder
+	last := 0
+	newMain := 0
+	newExtra := make([]int, 0, len(e.extraCursors))
+	for i, m := range marks {
+		if m.pos < last || m.pos > len(runes) {
+			continue
+		}
+		out.WriteString(string(runes[last:m.pos]))
+		out.WriteRune(r)
+		last = m.pos
+		newPos := m.pos + i + 1 // 该光标之前的 i 次插入各使其右移 1
+		if m.extra {
+			newExtra = append(newExtra, newPos)
+		} else {
+			newMain = newPos
+		}
+	}
+	out.WriteString(string(runes[last:]))
+	e.Entry.SetText(out.String())
+	e.SetCursorOffset(newMain)
+	e.extraCursors = newExtra
+}
+
+// deleteAtAllCursors 在所有光标位置同步退格删除。
+func (e *sqlEditor) deleteAtAllCursors() {
+	marks := e.allCursorMarks()
+	runes := []rune(e.Entry.Text)
+	type deletion struct {
+		start, end int
+		mark       cursorMark
+	}
+	var dels []deletion
+	lastEnd := -1
+	for _, m := range marks {
+		if m.pos <= 0 || m.pos > len(runes) || m.pos-1 < lastEnd {
+			continue
+		}
+		dels = append(dels, deletion{start: m.pos - 1, end: m.pos, mark: m})
+		lastEnd = m.pos
+	}
+	if len(dels) == 0 {
+		return
+	}
+	var out strings.Builder
+	last := 0
+	newMain := 0
+	newExtra := make([]int, 0, len(e.extraCursors))
+	for i, d := range dels {
+		out.WriteString(string(runes[last:d.start]))
+		last = d.end
+		newPos := d.mark.pos - i - 1 // 该光标之前的 i 次删除各使其左移 1
+		if d.mark.extra {
+			newExtra = append(newExtra, newPos)
+		} else {
+			newMain = newPos
+		}
+	}
+	out.WriteString(string(runes[last:]))
+	e.Entry.SetText(out.String())
+	e.SetCursorOffset(newMain)
+	e.extraCursors = newExtra
 }
 
 func (e *sqlEditor) themeFixerLoop() {
@@ -89,7 +270,7 @@ func (e *sqlEditor) themeFixerLoop() {
 		case <-e.stopFixer:
 			return
 		case <-t.C:
-			e.fixEntryTheme()
+			fyne.Do(e.fixEntryTheme)
 		}
 	}
 }
@@ -174,6 +355,11 @@ func (e *sqlEditor) SetHighlight(on bool) {
 
 func (e *sqlEditor) HighlightEnabled() bool { return e.highlight }
 
+// SelectedSQL 返回当前选中的文本（无选中时返回空串）。
+func (e *sqlEditor) SelectedSQL() string {
+	return strings.TrimSpace(e.Entry.SelectedText())
+}
+
 func (e *sqlEditor) refreshView() {
 	text := e.Entry.Text
 	e.view.SetText(text)
@@ -239,6 +425,18 @@ func (e *sqlEditor) applyHighlight(toks []sqlToken) {
 		}
 		e.view.SetStyleRange(startRow, startCol, endRow, endCol, style)
 	}
+	// 额外光标位置用高亮底色标记，让多光标可见
+	if len(e.extraCursors) > 0 {
+		markStyle := &widget.CustomTextGridStyle{BGColor: color.NRGBA{R: 70, G: 150, B: 255, A: 150}}
+		for _, pos := range e.extraCursors {
+			if pos < 0 || pos >= len(chars) {
+				continue
+			}
+			r := rowOf(rowStarts, pos)
+			c := pos - rowStarts[r]
+			e.view.SetStyle(r, c, markStyle)
+		}
+	}
 	e.view.Refresh()
 }
 
@@ -267,6 +465,16 @@ func (e *sqlEditor) FocusLost() {
 }
 
 func (e *sqlEditor) TypedKey(key *fyne.KeyEvent) {
+	if e.MultiCursorCount() > 0 {
+		switch key.Name {
+		case fyne.KeyBackspace:
+			e.deleteAtAllCursors()
+			return
+		case fyne.KeyLeft, fyne.KeyRight, fyne.KeyUp, fyne.KeyDown,
+			fyne.KeyHome, fyne.KeyEnd, fyne.KeyPageUp, fyne.KeyPageDown:
+			e.ClearCursors() // 导航即退出多光标模式
+		}
+	}
 	if key.Name == fyne.KeyTab && e.completionShowing() {
 		e.insertCompletion(0)
 		return
@@ -282,6 +490,11 @@ func (e *sqlEditor) TypedKey(key *fyne.KeyEvent) {
 }
 
 func (e *sqlEditor) TypedRune(r rune) {
+	if e.MultiCursorCount() > 0 {
+		e.insertAtAllCursors(r)
+		e.hideCompletion()
+		return
+	}
 	e.Entry.TypedRune(r)
 	if r == ' ' || !isCompletionRune(r) {
 		e.hideCompletion()

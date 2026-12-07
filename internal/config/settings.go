@@ -21,7 +21,8 @@ const (
 
 // SettingsFile 是 settings.json 的完整结构。
 type SettingsFile struct {
-	QueryRowLimit int `json:"query_row_limit"` // 查询结果行数上限，0 表示不限制
+	QueryRowLimit int    `json:"query_row_limit"` // 查询结果行数上限，0 表示不限制
+	Language      string `json:"language,omitempty"` // 界面语言代码（zh / en / 自定义语言包），空表示默认语言
 }
 
 // SettingsManager 负责 settings.json 的读写与内存缓存。
@@ -58,7 +59,10 @@ func (s *SettingsManager) load() error {
 		if err := json.Unmarshal(data, &sf); err != nil {
 			return err
 		}
-		s.data = SettingsFile{QueryRowLimit: NormalizeRowLimit(sf.QueryRowLimit)}
+		s.data = SettingsFile{
+			QueryRowLimit: NormalizeRowLimit(sf.QueryRowLimit),
+			Language:      sf.Language,
+		}
 	}
 	s.loaded = true
 	return nil
@@ -89,7 +93,10 @@ func (s *SettingsManager) RowLimit() int {
 func (s *SettingsManager) Save(settings SettingsFile) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.data = SettingsFile{QueryRowLimit: NormalizeRowLimit(settings.QueryRowLimit)}
+	s.data = SettingsFile{
+		QueryRowLimit: NormalizeRowLimit(settings.QueryRowLimit),
+		Language:      settings.Language,
+	}
 	s.loaded = true
 	return s.flush()
 }

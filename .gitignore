@@ -22,3 +22,4 @@ tmp_capture/
 
 _*.go
 .ssh/
+.workbuddy/

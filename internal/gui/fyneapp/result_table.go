@@ -11,14 +11,23 @@ import (
 )
 
 type ResultTable struct {
-	table      *widget.Table
-	shell      *resultTableShell
-	result     *clickhouse.QueryResult
-	onCellEdit func(col, row int)
+	table        *widget.Table
+	shell        *resultTableShell
+	result       *clickhouse.QueryResult
+	onCellEdit   func(col, row int)
 	onRightClick func(col, row int, pos fyne.Position)
 
 	searchText   string
+	searchColumn int // -1 表示全列搜索；>=0 为原始列索引
 	filteredRows []int
+
+	// hiddenCols 是被「界面隐藏」的列索引集合；不改写 SQL，仅影响展示和导出/复制。
+	hiddenCols map[int]bool
+	// visibleCols 返回当前可见列的原始列索引列表。
+	visibleColList []int
+
+	// pendingValues 保存待提交单元格的新值，key 为 "row:col"（原始行/列索引）。
+	pendingValues map[string]string
 
 	lastCol int
 	lastRow int
@@ -28,6 +37,9 @@ func NewResultTable() *ResultTable {
 	rt := &ResultTable{}
 	rt.lastCol = -1
 	rt.lastRow = -1
+	rt.searchColumn = -1
+	rt.hiddenCols = make(map[int]bool)
+	rt.pendingValues = make(map[string]string)
 
 	rt.table = widget.NewTableWithHeaders(
 		func() (int, int) {
@@ -38,7 +50,7 @@ func NewResultTable() *ResultTable {
 			if rt.searchText != "" && rt.filteredRows != nil {
 				rows = len(rt.filteredRows)
 			}
-			return rows, len(rt.result.Columns)
+			return rows, len(rt.visibleColList)
 		},
 		func() fyne.CanvasObject {
 			return widget.NewLabel("")
@@ -50,7 +62,8 @@ func NewResultTable() *ResultTable {
 				return
 			}
 			row := id.Row
-			col := id.Col
+			// id.Col 是可见列序号，映射到原始列索引
+			col := rt.originalCol(id.Col)
 
 			actualRow := row
 			if rt.searchText != "" && rt.filteredRows != nil {
@@ -62,7 +75,11 @@ func NewResultTable() *ResultTable {
 			}
 
 			if actualRow >= 0 && actualRow < len(rt.result.Rows) && col >= 0 && col < len(rt.result.Rows[actualRow]) {
-				cell.SetText(cellToString(rt.result.Rows[actualRow][col]))
+				if pending, ok := rt.pendingValues[fmt.Sprintf("%d:%d", actualRow, col)]; ok {
+					cell.SetText("✎ " + pending) // 星号标记待提交
+				} else {
+					cell.SetText(cellToString(rt.result.Rows[actualRow][col]))
+				}
 			} else {
 				cell.SetText("")
 			}
@@ -80,7 +97,7 @@ func NewResultTable() *ResultTable {
 			return
 		}
 		if id.Row == -1 {
-			col := id.Col
+			col := rt.originalCol(id.Col)
 			if col >= 0 && col < len(rt.result.Columns) {
 				colInfo := rt.result.Columns[col]
 				text := colInfo.Name
@@ -161,6 +178,9 @@ func (r *resultTableShellRenderer) Destroy() {}
 func (rt *ResultTable) SetResult(result *clickhouse.QueryResult) {
 	rt.result = result
 	rt.filteredRows = nil
+	rt.hiddenCols = make(map[int]bool) // 新结果重置隐藏状态（与旧版一致）
+	rt.searchColumn = -1
+	rt.rebuildVisibleCols()
 	if rt.searchText != "" && result != nil {
 		rt.recomputeFilter()
 	}
@@ -170,11 +190,98 @@ func (rt *ResultTable) SetResult(result *clickhouse.QueryResult) {
 	rt.table.Refresh()
 }
 
+// originalCol 把可见列序号映射为原始列索引。
+func (rt *ResultTable) originalCol(visible int) int {
+	if visible < 0 || visible >= len(rt.visibleColList) {
+		return -1
+	}
+	return rt.visibleColList[visible]
+}
+
+// rebuildVisibleCols 根据 hiddenCols 重建可见列映射。
+func (rt *ResultTable) rebuildVisibleCols() {
+	rt.visibleColList = nil
+	if rt.result == nil {
+		return
+	}
+	for i := range rt.result.Columns {
+		if !rt.hiddenCols[i] {
+			rt.visibleColList = append(rt.visibleColList, i)
+		}
+	}
+}
+
+// ToggleColumnHidden 切换列的隐藏状态，返回是否仍有可见列。
+func (rt *ResultTable) ToggleColumnHidden(originalCol int) bool {
+	if rt.result == nil || originalCol < 0 || originalCol >= len(rt.result.Columns) {
+		return true
+	}
+	if rt.hiddenCols[originalCol] {
+		delete(rt.hiddenCols, originalCol)
+	} else {
+		// 至少保留一列可见
+		if len(rt.visibleColList) <= 1 {
+			return false
+		}
+		rt.hiddenCols[originalCol] = true
+	}
+	rt.rebuildVisibleCols()
+	rt.table.Refresh()
+	return true
+}
+
+func (rt *ResultTable) HiddenColumnCount() int { return len(rt.hiddenCols) }
+
+func (rt *ResultTable) RestoreAllColumns() {
+	rt.hiddenCols = make(map[int]bool)
+	rt.rebuildVisibleCols()
+	rt.table.Refresh()
+}
+
+// VisibleColumns 返回当前可见列的列信息（供导出/复制按可见列裁剪）。
+func (rt *ResultTable) VisibleColumns() []clickhouse.ColumnInfo {
+	var cols []clickhouse.ColumnInfo
+	if rt.result == nil {
+		return cols
+	}
+	for _, i := range rt.visibleColList {
+		cols = append(cols, rt.result.Columns[i])
+	}
+	return cols
+}
+
+// VisibleRow 返回按可见列裁剪后的一行。
+func (rt *ResultTable) VisibleRow(row int) []interface{} {
+	if rt.result == nil || row < 0 || row >= len(rt.result.Rows) {
+		return nil
+	}
+	var cells []interface{}
+	for _, i := range rt.visibleColList {
+		if i < len(rt.result.Rows[row]) {
+			cells = append(cells, rt.result.Rows[row][i])
+		} else {
+			cells = append(cells, nil)
+		}
+	}
+	return cells
+}
+
 func (rt *ResultTable) Result() *clickhouse.QueryResult { return rt.result }
+
+// SetPendingEdits 同步待提交修改到表格：单元格显示新值并带 ✎ 标记。
+func (rt *ResultTable) SetPendingEdits(edits []pendingEdit) {
+	rt.pendingValues = make(map[string]string, len(edits))
+	for _, e := range edits {
+		rt.pendingValues[fmt.Sprintf("%d:%d", e.row, e.col)] = e.newValue
+	}
+	rt.table.Refresh()
+}
 
 func (rt *ResultTable) Clear() {
 	rt.result = nil
 	rt.filteredRows = nil
+	rt.hiddenCols = make(map[int]bool)
+	rt.visibleColList = nil
 	rt.lastCol = -1
 	rt.lastRow = -1
 	rt.table.Refresh()
@@ -193,10 +300,14 @@ func (rt *ResultTable) OnCellEdit(fn func(col, row int)) {
 			}
 			actualRow = rt.filteredRows[id.Row]
 		}
-		rt.lastCol = id.Col
+		originalCol := rt.originalCol(id.Col)
+		if originalCol < 0 {
+			return
+		}
+		rt.lastCol = originalCol
 		rt.lastRow = actualRow
 		if rt.onCellEdit != nil {
-			rt.onCellEdit(id.Col, actualRow)
+			rt.onCellEdit(originalCol, actualRow)
 		}
 	}
 }
@@ -212,6 +323,15 @@ func (rt *ResultTable) SetSearch(text string) {
 }
 
 func (rt *ResultTable) SearchText() string { return rt.searchText }
+
+// SetSearchColumn 设置搜索范围：-1 为全列，>=0 为原始列索引。
+func (rt *ResultTable) SetSearchColumn(col int) {
+	rt.searchColumn = col
+	rt.recomputeFilter()
+	rt.table.Refresh()
+}
+
+func (rt *ResultTable) SearchColumn() int { return rt.searchColumn }
 
 func (rt *ResultTable) FilteredRowCount() int {
 	if rt.searchText == "" || rt.filteredRows == nil {
@@ -231,6 +351,13 @@ func (rt *ResultTable) recomputeFilter() {
 	needle := strings.ToLower(rt.searchText)
 	var matches []int
 	for ri, row := range rt.result.Rows {
+		if rt.searchColumn >= 0 {
+			// 仅搜索指定列
+			if rt.searchColumn < len(row) && strings.Contains(strings.ToLower(cellToString(row[rt.searchColumn])), needle) {
+				matches = append(matches, ri)
+			}
+			continue
+		}
 		for _, cell := range row {
 			if strings.Contains(strings.ToLower(cellToString(cell)), needle) {
 				matches = append(matches, ri)
@@ -247,11 +374,12 @@ func (rt *ResultTable) setColumnWidths(result *clickhouse.QueryResult) {
 		sampleSize = 200
 	}
 
-	for ci, col := range result.Columns {
+	for visibleIdx, originalCol := range rt.visibleColList {
+		col := result.Columns[originalCol]
 		maxLen := float32(len(col.Name))
 		for ri := 0; ri < sampleSize; ri++ {
-			if ri < len(result.Rows) && ci < len(result.Rows[ri]) {
-				cellStr := cellToString(result.Rows[ri][ci])
+			if ri < len(result.Rows) && originalCol < len(result.Rows[ri]) {
+				cellStr := cellToString(result.Rows[ri][originalCol])
 				if float32(len(cellStr)) > maxLen {
 					maxLen = float32(len(cellStr))
 				}
@@ -264,7 +392,7 @@ func (rt *ResultTable) setColumnWidths(result *clickhouse.QueryResult) {
 		if width > 420 {
 			width = 420
 		}
-		rt.table.SetColumnWidth(ci, width)
+		rt.table.SetColumnWidth(visibleIdx, width)
 	}
 }
 

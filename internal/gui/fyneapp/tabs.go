@@ -1,8 +1,10 @@
-﻿package fyneapp
+package fyneapp
 
 import (
 	"fmt"
 	"strings"
+
+	"fyne.io/fyne/v2"
 
 	"github.com/yuwen002/meteor-ch-workbench/internal/clickhouse"
 	"github.com/yuwen002/meteor-ch-workbench/internal/config"
@@ -15,6 +17,10 @@ type QueryTab struct {
 	QueryID   string
 	Executing bool
 	Result    *clickhouse.QueryResult
+
+	// 编辑器视图状态：切换标签时恢复，让每个标签保留自己的滚动与光标位置。
+	ScrollOffset fyne.Position
+	CursorOffset int
 }
 
 var tabIDCounter int
@@ -22,7 +28,7 @@ var tabIDCounter int
 func NewQueryTab(sql string) *QueryTab {
 	tabIDCounter++
 	id := fmt.Sprintf("tab-%d", tabIDCounter)
-	title := "未命名"
+	title := tr("未命名")
 	for _, line := range splitLines(sql) {
 		line = trimSpace(line)
 		if line != "" && !hasPrefix(line, "--") && !hasPrefix(line, "#") {
