@@ -29,6 +29,9 @@ type ResultTable struct {
 	// pendingValues 保存待提交单元格的新值，key 为 "row:col"（原始行/列索引）。
 	pendingValues map[string]string
 
+	// keyCols 是当前编辑定位列（原始列索引集合），在表头以 KEY 徽标标出。
+	keyCols map[int]bool
+
 	lastCol int
 	lastRow int
 }
@@ -40,6 +43,7 @@ func NewResultTable() *ResultTable {
 	rt.searchColumn = -1
 	rt.hiddenCols = make(map[int]bool)
 	rt.pendingValues = make(map[string]string)
+	rt.keyCols = make(map[int]bool)
 
 	rt.table = widget.NewTableWithHeaders(
 		func() (int, int) {
@@ -101,6 +105,9 @@ func NewResultTable() *ResultTable {
 			if col >= 0 && col < len(rt.result.Columns) {
 				colInfo := rt.result.Columns[col]
 				text := colInfo.Name
+				if rt.keyCols[col] {
+					text = "🔑 " + text // KEY 徽标：当前编辑定位列
+				}
 				if colInfo.Type != "" {
 					text += " (" + colInfo.Type + ")"
 				}
@@ -179,6 +186,7 @@ func (rt *ResultTable) SetResult(result *clickhouse.QueryResult) {
 	rt.result = result
 	rt.filteredRows = nil
 	rt.hiddenCols = make(map[int]bool) // 新结果重置隐藏状态（与旧版一致）
+	rt.keyCols = make(map[int]bool)    // KEY 徽标随新结果重置
 	rt.searchColumn = -1
 	rt.rebuildVisibleCols()
 	if rt.searchText != "" && result != nil {
@@ -186,6 +194,15 @@ func (rt *ResultTable) SetResult(result *clickhouse.QueryResult) {
 	}
 	if result != nil && len(result.Columns) > 0 {
 		rt.setColumnWidths(result)
+	}
+	rt.table.Refresh()
+}
+
+// SetKeyColumns 设置当前编辑定位列（原始列索引），在表头以 KEY 徽标标出。
+func (rt *ResultTable) SetKeyColumns(indices []int) {
+	rt.keyCols = make(map[int]bool, len(indices))
+	for _, i := range indices {
+		rt.keyCols[i] = true
 	}
 	rt.table.Refresh()
 }
@@ -448,6 +465,36 @@ func buildInsertSQL(columns []clickhouse.ColumnInfo, row []interface{}, tableNam
 		}
 	}
 	return fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", tableName, strings.Join(colNames, ", "), strings.Join(values, ", "))
+}
+
+// buildInsertAllSQL 把全部可见行生成一条多行 VALUES 的 INSERT 语句。
+func buildInsertAllSQL(rt *ResultTable, tableName string) string {
+	if rt == nil || rt.result == nil || len(rt.visibleColList) == 0 {
+		return ""
+	}
+	if tableName == "" {
+		tableName = "your_table"
+	}
+	cols := rt.VisibleColumns()
+	var colNames []string
+	for _, c := range cols {
+		colNames = append(colNames, "`"+c.Name+"`")
+	}
+	var tuples []string
+	for ri := range rt.result.Rows {
+		visible := rt.VisibleRow(ri)
+		var values []string
+		for ci := range cols {
+			if ci < len(visible) {
+				values = append(values, sqlLiteral(visible[ci]))
+			} else {
+				values = append(values, "NULL")
+			}
+		}
+		tuples = append(tuples, "("+strings.Join(values, ", ")+")")
+	}
+	return fmt.Sprintf("INSERT INTO %s (%s) VALUES\n%s",
+		tableName, strings.Join(colNames, ", "), strings.Join(tuples, ",\n"))
 }
 
 func rowToTSV(row []interface{}) string {

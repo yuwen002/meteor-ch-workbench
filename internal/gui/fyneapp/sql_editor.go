@@ -515,6 +515,11 @@ func (e *sqlEditor) TriggerCompletion() {
 		return
 	}
 	prefix := wordPrefixAt(chars, cursor)
+	ctx := sqlCompletionContextAt(chars, cursor)
+	if ctx == completionNone {
+		e.hideCompletion()
+		return
+	}
 	var columns, tables []string
 	if e.columnsHint != nil {
 		columns = e.columnsHint()
@@ -522,7 +527,7 @@ func (e *sqlEditor) TriggerCompletion() {
 	if e.tablesHint != nil {
 		tables = e.tablesHint()
 	}
-	items := sqlCompletionCandidates(prefix, columns, tables)
+	items := contextualCompletionCandidates(prefix, ctx, columns, tables)
 	if len(items) == 0 {
 		e.hideCompletion()
 		return
@@ -590,14 +595,15 @@ func (e *sqlEditor) showCompletion(items []completionItem) {
 	if limit > 9 {
 		limit = 9
 	}
-	size := fyne.NewSize(320, float32(limit)*32+theme.Padding()*2)
+	size := fyne.NewSize(320, float32(limit)*32+theme.Padding()*6)
 	e.popupList.Resize(size)
 	canvas := fyne.CurrentApp().Driver().CanvasForObject(e.Entry)
 	if canvas == nil {
 		return
 	}
 	pos := fyne.CurrentApp().Driver().AbsolutePositionForObject(e.Entry)
-	e.popup = widget.NewPopUp(e.popupList, canvas)
+	popupContent := container.NewBorder(newCompletionDragHandle(e), nil, nil, nil, e.popupList)
+	e.popup = widget.NewPopUp(popupContent, canvas)
 	e.popup.Resize(size)
 	e.popup.ShowAtPosition(fyne.NewPos(pos.X+theme.Padding()*4, pos.Y+theme.Padding()*6))
 }
@@ -607,7 +613,11 @@ func (e *sqlEditor) insertCompletion(id widget.ListItemID) {
 		e.hideCompletion()
 		return
 	}
-	word := []rune(e.items[id].Label)
+	insert := e.items[id].InsertText
+	if insert == "" {
+		insert = e.items[id].Label
+	}
+	word := []rune(insert)
 	chars := []rune(e.Text)
 	cursor := e.Entry.CursorTextOffset()
 	if cursor < 0 || cursor > len(chars) {
@@ -627,6 +637,7 @@ func (e *sqlEditor) insertCompletion(id widget.ListItemID) {
 	row, col := sqlRowColFromTextPos(newChars, pos)
 	e.Entry.CursorRow = row
 	e.Entry.CursorColumn = col
+	syncEntrySelectable(e.Entry, row, col)
 	e.refreshView()
 	e.Refresh()
 }

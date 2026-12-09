@@ -21,8 +21,9 @@ const (
 
 // SettingsFile 是 settings.json 的完整结构。
 type SettingsFile struct {
-	QueryRowLimit int    `json:"query_row_limit"` // 查询结果行数上限，0 表示不限制
-	Language      string `json:"language,omitempty"` // 界面语言代码（zh / en / 自定义语言包），空表示默认语言
+	QueryRowLimit   int    `json:"query_row_limit"`            // 查询结果行数上限，0 表示不限制
+	Language        string `json:"language,omitempty"`         // 界面语言代码（zh / en / 自定义语言包），空表示默认语言
+	RefreshInterval int    `json:"refresh_interval,omitempty"` // 定时刷新间隔（秒），0 表示未启用
 }
 
 // SettingsManager 负责 settings.json 的读写与内存缓存。
@@ -60,8 +61,9 @@ func (s *SettingsManager) load() error {
 			return err
 		}
 		s.data = SettingsFile{
-			QueryRowLimit: NormalizeRowLimit(sf.QueryRowLimit),
-			Language:      sf.Language,
+			QueryRowLimit:   NormalizeRowLimit(sf.QueryRowLimit),
+			Language:        sf.Language,
+			RefreshInterval: NormalizeRefreshInterval(sf.RefreshInterval),
 		}
 	}
 	s.loaded = true
@@ -94,8 +96,9 @@ func (s *SettingsManager) Save(settings SettingsFile) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.data = SettingsFile{
-		QueryRowLimit: NormalizeRowLimit(settings.QueryRowLimit),
-		Language:      settings.Language,
+		QueryRowLimit:   NormalizeRowLimit(settings.QueryRowLimit),
+		Language:        settings.Language,
+		RefreshInterval: NormalizeRefreshInterval(settings.RefreshInterval),
 	}
 	s.loaded = true
 	return s.flush()
@@ -113,6 +116,17 @@ func (s *SettingsManager) flush() error {
 // NormalizeRowLimit 把任意输入的行数上限收敛到合法区间：
 // 负数与小于 RowLimitMin 的正数视为默认值，超过 RowLimitMax 的截断到上限。
 // 显式传入 0 表示不限制，原样保留。
+// NormalizeRefreshInterval 把定时刷新间隔收敛到 0（关闭）或 1–86400 秒。
+func NormalizeRefreshInterval(v int) int {
+	if v < 0 {
+		return 0
+	}
+	if v > 86400 {
+		return 86400
+	}
+	return v
+}
+
 func NormalizeRowLimit(v int) int {
 	if v == RowLimitUnlimited {
 		return RowLimitUnlimited

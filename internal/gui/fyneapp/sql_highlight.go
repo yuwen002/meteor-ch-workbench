@@ -289,8 +289,9 @@ func (t transparentTextGridTheme) Color(name fyne.ThemeColorName, variant fyne.T
 }
 
 type completionItem struct {
-	Label  string
-	Detail string
+	Label      string
+	Detail     string
+	InsertText string // 可选：实际插入编辑器的文本（库表/函数会补全反引号或左括号）
 }
 
 func sqlCompletionCandidates(prefix string, columns []string, tables []string) []completionItem {
@@ -323,6 +324,11 @@ func sqlCompletionCandidates(prefix string, columns []string, tables []string) [
 	for _, t := range sqlTypeList {
 		add(t, "类型")
 	}
+	sortItemsByRank(items)
+	return items
+}
+
+func sortItemsByRank(items []completionItem) {
 	sort.SliceStable(items, func(i, j int) bool {
 		ri, rj := completionRank(items[i].Detail), completionRank(items[j].Detail)
 		if ri != rj {
@@ -330,7 +336,6 @@ func sqlCompletionCandidates(prefix string, columns []string, tables []string) [
 		}
 		return items[i].Label < items[j].Label
 	})
-	return items
 }
 
 func completionRank(detail string) int {

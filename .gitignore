@@ -1,25 +1,30 @@
-﻿node_modules/
-dist/
+﻿# 构建产物
 *.exe
 *.dll
 *.so
 *.dylib
 *.test
 *.out
-.idea/
-.vscode/
-wailsjs/
+*.tsbuildinfo
+dist/
 build/
 bin/
+
+# 旧 Wails/Vue 前端残留（已迁移，避免误提交）
+node_modules/
+wailsjs/
+frontend/
+
+# IDE / 编辑器
+.idea/
+.vscode/
+
+# 日志与临时文件
 *.log
-*.tsbuildinfofrontend/
-
 .tmp-recover/
-
 tmp_capture/
-
-.idea/shelf/
-
 _*.go
+
+# 本机私有配置（含凭据，绝不入库）
 .ssh/
 .workbuddy/

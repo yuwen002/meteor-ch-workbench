@@ -364,6 +364,25 @@ var zhToEn = map[string]string{
 	"\n...（更多语句已省略）":                               "\n... (more statements omitted)",
 	"-- Ctrl+Enter 执行查询\nSELECT 1":                 "-- Ctrl+Enter to run query\nSELECT 1",
 	"ALTER TABLE `%s` UPDATE `%s` = <新值> WHERE %s": "ALTER TABLE `%s` UPDATE `%s` = <new value> WHERE %s",
+
+	// 2026-12-08 细粒度迁移新增文案
+	"已复制单元格": "Copied cell", "已复制 SQL 字面量": "Copied SQL literal",
+	"已复制列名": "Copied column name", "已复制整行": "Copied row", "已复制 INSERT": "Copied INSERT",
+	"已复制全部 %d 行为 INSERT": "Copied all %d rows as INSERT", "已复制全部列名": "Copied all column names",
+	"已复制导出内容": "Copied exported content", "拖动补全浮层": "Drag completion popup",
+	"下次刷新 %ds": "Next refresh in %ds", "清除筛选": "Clear filter",
+	"展开原文": "Show details", "收起原文": "Hide details", "SQL 执行出错": "SQL execution error",
+	"查看 SQL": "View SQL", "生成的 UPDATE 语句": "Generated UPDATE statement",
+	"定位策略：手动指定列 %s": "Key strategy: manual column %s", "定位策略：无可用列": "Key strategy: no available column",
+	"定位策略：主键（自动）": "Key strategy: primary key (auto)", "定位策略：唯一列（自动）": "Key strategy: unique column (auto)",
+	"定位策略：全部列（自动）":                        "Key strategy: all columns (auto)",
+	"没有匹配「%s」的行":                          "No rows matching \"%s\"",
+	"查询完成，0 行\n该表暂无数据\n列数 %d · 耗时 %.1fms": "Query done, 0 rows\nThis table has no data\n%d columns · %.1fms",
+	"已选择: %s.%s（预览中...）":                  "Selected: %s.%s (previewing...)", "正在预览: %s": "Previewing: %s",
+	"生成 cluster() 查询": "Generate cluster() query", "生成 remote() 查询": "Generate remote() query",
+	"已生成 cluster() 查询": "Generated cluster() query", "已生成 remote() 查询": "Generated remote() query",
+	"导入模式:": "Import mode:", "覆盖": "Replace", "合并": "Merge", "导入报告": "Import report",
+	"导入完成\n格式: %s\n模式: %s\n导入分组: %d\n导入连接: %d\n当前分组总数: %d\n当前连接总数: %d": "Import complete\nFormat: %s\nMode: %s\nImported groups: %d\nImported connections: %d\nTotal groups: %d\nTotal connections: %d",
 }
 
 // 兼容别名：既有代码与测试仍可用 zhStrings / enStrings 引用内置文案。

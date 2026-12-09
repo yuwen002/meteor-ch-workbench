@@ -300,6 +300,7 @@ func (sp *SidePanels) buildConfigPanel() fyne.CanvasObject {
 		textEntry.Wrapping = fyne.TextWrapWord
 		copyBtn := widget.NewButton(tr("复制"), func() {
 			sp.window.Clipboard().SetContent(content)
+			sp.mainWindow.showToast(tr("已复制导出内容"))
 		})
 		dlg := dialog.NewCustom(tr("导出配置 (")+format.Name+")", tr("关闭"),
 			container.NewBorder(copyBtn, nil, nil, nil, container.NewScroll(textEntry)),
@@ -311,16 +312,25 @@ func (sp *SidePanels) buildConfigPanel() fyne.CanvasObject {
 	importEntry := widget.NewMultiLineEntry()
 	importEntry.SetPlaceHolder(tr("粘贴配置文件内容..."))
 
+	importMode := widget.NewSelect([]string{tr("覆盖"), tr("合并")}, func(_ string) {})
+	importMode.Selected = tr("覆盖")
+
 	importBtn := widget.NewButton(tr("导入配置"), func() {
 		if importEntry.Text == "" {
 			return
 		}
-		err := Backend().ImportConfig(importEntry.Text)
+		mode := "replace"
+		if importMode.Selected == tr("合并") {
+			mode = "merge"
+		}
+		result, err := Backend().ImportConfigWithOptions(importEntry.Text, config.ImportOptions{Mode: mode})
 		if err != nil {
 			dialog.ShowError(err, sp.window)
 			return
 		}
-		dialog.ShowInformation(tr("成功"), tr("配置已导入，请刷新连接列表"), sp.window)
+		report := fmt.Sprintf(tr("导入完成\n格式: %s\n模式: %s\n导入分组: %d\n导入连接: %d\n当前分组总数: %d\n当前连接总数: %d"),
+			result.Format, mode, result.ImportedFolders, result.ImportedConns, result.TotalFolders, result.TotalConns)
+		dialog.ShowInformation(tr("导入报告"), report, sp.window)
 		sp.mainWindow.refreshSidebar()
 	})
 
@@ -328,14 +338,19 @@ func (sp *SidePanels) buildConfigPanel() fyne.CanvasObject {
 	formatLabel := widget.NewLabel(tr("格式:"))
 	importTitle := widget.NewLabelWithStyle(tr("导入"), fyne.TextAlignLeading, fyne.TextStyle{Bold: true})
 	autoFormatLabel := widget.NewLabel(tr("格式自动识别"))
+	importModeLabel := widget.NewLabel(tr("导入模式:"))
 	sp.localize(func() {
 		passwordCheck.SetText(tr("包含密码"))
 		exportBtn.SetText(tr("导出配置"))
 		importBtn.SetText(tr("导入配置"))
+		importMode.Options = []string{tr("覆盖"), tr("合并")}
+		importMode.Selected = tr("覆盖")
+		importMode.Refresh()
 		exportTitle.SetText(tr("导出"))
 		formatLabel.SetText(tr("格式:"))
 		importTitle.SetText(tr("导入"))
 		autoFormatLabel.SetText(tr("格式自动识别"))
+		importModeLabel.SetText(tr("导入模式:"))
 		importEntry.SetPlaceHolder(tr("粘贴配置文件内容..."))
 		importEntry.Refresh()
 	})
@@ -351,6 +366,7 @@ func (sp *SidePanels) buildConfigPanel() fyne.CanvasObject {
 			importTitle,
 			autoFormatLabel,
 			importEntry,
+			container.NewHBox(importModeLabel, importMode),
 			importBtn,
 		)),
 	)

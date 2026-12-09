@@ -31,14 +31,29 @@ meteor-ch-workbench/
 │   │   ├── export.go       配置导出注册表（JSON/YAML/CSV/DSN/DBeaver）
 │   │   └── import.go       配置导入注册表（JSON/YAML/CSV/DSN）
 │   └── gui/
-│       └── fyneapp/        Fyne v2 GUI 层
-│           ├── main_window.go       主窗口构建 + 快捷键 + Tree 懒加载 + 右键菜单 + AppTabs 标签页 + 分页 + EXPLAIN + 定时刷新 + 单元格编辑 + 搜索框
+│       └── fyneapp/        Fyne v2 GUI 层（main_window.go 已按职责拆分）
+│           ├── main_window.go       MainWindow 结构体 + 构造 + 布局 + 快捷键 + 菜单 + 语言切换
+│           ├── tree_pane.go         Tree 懒加载 / 渲染 / 右键菜单 / 侧边栏刷新与选中
+│           ├── tree_dragdrop.go     Tree 拖拽排序 + 放置指示线
+│           ├── connection_actions.go 连接测试 / 连接 / 重连 / 断开
+│           ├── query_actions.go     查询执行 / EXPLAIN / 查询设置 / 定时刷新
+│           ├── result_actions.go    单元格编辑待提交 / 筛选 / 结果右键菜单 / SQL 改写
+│           ├── tab_actions.go       标签新建 / 重命名 / 关闭 / 保存 / 恢复
+│           ├── editor_actions.go    编辑器快捷操作 / 连接选择 / 文件夹排序
 │           ├── result_table.go      Table 包装器：BaseWidget + TableWithHeaders + filteredRows 搜索过滤 + SecondaryTappable 右键菜单
 │           ├── result_export.go     ShowFileSave 对话框 + ExportResultTo 直写
 │           ├── connection_dialog.go 连接新建/编辑/删除/测试对话框 + 文件夹新建/编辑对话框
 │           ├── tree_wrapper.go      Tree 节点自定义控件：treeNodeWidget（文本/选中/拖拽/单击/双击） + sidebarScroll（持有 Tree 实例实现懒加载替换）
 │           ├── side_panels.go       侧边栏四 Tab：连接 / 历史 / 收藏 / 配置
 │           ├── tabs.go              QueryTab 结构体 + 持久化序列化/反序列化 + looksLikeSelect + appendLimitOffset 辅助
+│           ├── i18n.go              LanguagePack 注册表 + tr() 全局翻译 + 语言探测
+│           ├── completion_context.go 上下文感知补全 + 库表候选 2 分钟缓存
+│           ├── completion_drag.go  补全浮层拖拽条
+│           ├── notifications.go    1.5s toast + 空结果空态 + 刷新倒计时
+│           ├── sql_rewrite.go       ORDER BY / WHERE / LIMIT / EXPLAIN SQL 改写
+│           ├── ddl.go               ClickHouse CREATE / ALTER SQL 生成
+│           ├── filter_dialog.go     多条件筛选对话框
+│           ├── table_dialog.go      可视化建表 / 编辑表对话框
 │           └── app_state.go         Backend() 全局 App 单例 + Shutdown()
 └── docs/
     ├── API.md              后端公开方法契约
@@ -63,22 +78,21 @@ main.go
 
 ## Fyne GUI 层 (`internal/gui/fyneapp/`)
 
-### main_window.go (18 KB)
-主窗口 1 号文件。职责：
-- **窗口布局**：HSplit（侧边栏 AppTabs vs 中心区）+ VSplit（编辑器 vs 结果表）
-- **自定义快捷键**：`runShortcut`（Ctrl/Cmd+Enter → onRunQuery）+ `stopShortcut`（Esc → onStopQuery），实现 `fyne.Shortcut` 接口，注册到 `mw.window.Canvas().AddShortcut`
-- **数据库树**：`widget.NewTree` 四参数模板 + `parseNodeID` 解析节点 ID（`conn:xxx` / `db:xxx:yyy` / `tbl:xxx:yyy:zzz` / `folder:xxx` / `cluster:xxx`）+ `onBranchOpened` 懒加载（本地 `dbCache`）
-- **Tree 右键菜单**：`treeWrapper` 包装器 + `onTreeRightClick` 按节点类型分发（conn → 测试/编辑/删除、folder → 编辑/删除、db → USE/SHOW TABLES、tbl → SELECT/DESCRIBE/SHOW CREATE/TRUNCATE/DROP、view → SELECT/DESCRIBE/SHOW CREATE）
-- **标签页系统**：`AppTabs` + `tabItems` 数组 + `onTabSelected` 回调参数是 `*TabItem`（需遍历映射回索引）+ `rebuildAppTabs` / `refreshAppTabs` / `restoreActiveTab`
-- **结果区 Header**：搜索 Entry + 清除按钮 + 分页（pageSize 50/100/200/500 + 上一页/下一页）+ EXPLAIN 按钮 + 定时刷新 PopUpMenu（5s/10s/30s/停止）+ 导出按钮 + status label
-- **onRunQuery / runQueryInTab**：拼接 LIMIT/OFFSET（`looksLikeSelect` 判定）+ goroutine 执行 + `fyne.Do` 回 UI
-- **onExplain**：检测并去重 SQL 中已有 EXPLAIN 前缀
-- **onToggleAutoRefresh**：`time.Ticker` + `refreshStop channel` 优雅停止 + `fyne.Do` 回 UI
-- **onCellEdit / guessTargetTable**：点击单元格 → Dialog 生成 ALTER UPDATE（三种值类型）+ 从 SQL 的 FROM 自动猜表名
-- **表操作**：双击 Tree 的 tbl/view 节点 → `onTableDoubleClick` 填充 `SELECT * LIMIT 100` 并直接执行；单击只选中
-- **连接状态**：`connStates` 映射 + `setConnState/connState` + `refreshConnNode`（遍历已注册节点重绘，不重建整棵树）驱动节点左侧状态圆点（灰/黄/绿/红，`connColor*`）；`onConnectConn/onReconnectConn` 统一经 `OpenBranch → onBranchOpened` 触发元数据懒加载，重连时先 `Disconnect` + 清缓存 + `CloseBranch` 再展开
+### main_window.go（约 715 行）及拆分文件
+2026-12-08 将原 2810 行的单文件按职责拆分，同包内直接调用，无行为变化：
 
-关键结构体：`MainWindow`（持有 sidebar/sidebarScroll/lastSelectedNode/editor/resultTable/appTabs/tabs/connections/folders/dbCache/connStates/pageSize/pageOffset/autoRefresh/refreshStop）
+| 文件 | 职责 |
+|---|---|
+| `main_window.go` | `MainWindow` 结构体、构造、布局（`fixedWidthLayout` / `ApplyAdaptiveLayout`）、快捷键注册、主菜单、语言切换与文案刷新 |
+| `tree_pane.go` | `parseNodeID`、Tree 构建 / 渲染 / 懒加载、连接状态圆点、侧边栏刷新与选中、Tree 右键菜单、`onTableDoubleClick` |
+| `tree_dragdrop.go` | Tree 拖拽排序、放置指示线与文件夹移动 |
+| `connection_actions.go` | 连接测试 / 连接 / 重连 / 断开 |
+| `query_actions.go` | `onRunQuery` / `runQueryInTab`、EXPLAIN 多模式、查询设置、定时刷新 |
+| `result_actions.go` | 待提交单元格编辑、多条件筛选、结果右键菜单、`guessTargetTable` |
+| `tab_actions.go` | 标签新建 / 重命名 / 关闭 / 保存 / 恢复 |
+| `editor_actions.go` | 注释 / 清空 / 格式化、连接选择、文件夹与连接排序 |
+
+关键结构体仍为 `MainWindow`（持有 sidebar/sidebarScroll/lastSelectedNode/editor/resultTable/appTabs/tabs/connections/folders/dbCache/connStates/pageSize/pageOffset/autoRefresh/refreshStop/pendingEdits/localizers）。
 
 `editor` 字段类型为 `*sqlEditor`（见 `sql_editor.go`）；`knownTables()` / `knownColumns()` 为自动补全提供表名与结果集字段候选；`completionShortcut`（Ctrl/Cmd+Space）注册到 Canvas 触发补全。
 
