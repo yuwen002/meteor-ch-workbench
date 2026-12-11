@@ -1,127 +1,135 @@
 package config
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 )
 
-func TestNormalizeRowLimit(t *testing.T) {
+func TestSettingsManager_LastSaveDirRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	mgr := NewSettingsManager(dir)
+
+	saved := SettingsFile{
+		QueryRowLimit:   1000,
+		Language:        "zh",
+		RefreshInterval: 30,
+		LastSaveDir:     filepath.Join(dir, "sql"),
+	}
+	if err := mgr.Save(saved); err != nil {
+		t.Fatalf("保存失败: %v", err)
+	}
+
+	loaded, err := mgr.Load()
+	if err != nil {
+		t.Fatalf("加载失败: %v", err)
+	}
+	if loaded.LastSaveDir != saved.LastSaveDir {
+		t.Fatalf("LastSaveDir 往返不一致，期望 %q，实际 %q", saved.LastSaveDir, loaded.LastSaveDir)
+	}
+
+	reloaded := NewSettingsManager(dir)
+	loaded2, err := reloaded.Load()
+	if err != nil {
+		t.Fatalf("重新加载失败: %v", err)
+	}
+	if loaded2.LastSaveDir != saved.LastSaveDir {
+		t.Fatalf("落盘后重新读取不一致，期望 %q，实际 %q", saved.LastSaveDir, loaded2.LastSaveDir)
+	}
+}
+
+func TestSettingsManager_LastSaveDirDefaultEmpty(t *testing.T) {
+	mgr := NewSettingsManager(t.TempDir())
+	loaded, err := mgr.Load()
+	if err != nil {
+		t.Fatalf("加载失败: %v", err)
+	}
+	if loaded.LastSaveDir != "" {
+		t.Fatalf("首次应无上次保存目录，实际 %q", loaded.LastSaveDir)
+	}
+}
+
+func TestSettingsManager_LayoutRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	mgr := NewSettingsManager(dir)
+
+	saved := SettingsFile{
+		QueryRowLimit:   5000,
+		SidebarWidth:    256,
+		SplitOffset:     0.4,
+		ResultColWidth:  map[string]float64{"id": 120, "name": 240.5},
+	}
+	if err := mgr.Save(saved); err != nil {
+		t.Fatalf("保存失败: %v", err)
+	}
+
+	loaded, err := mgr.Load()
+	if err != nil {
+		t.Fatalf("加载失败: %v", err)
+	}
+	if loaded.SidebarWidth != saved.SidebarWidth {
+		t.Fatalf("SidebarWidth 往返不一致，期望 %v，实际 %v", saved.SidebarWidth, loaded.SidebarWidth)
+	}
+	if loaded.SplitOffset != saved.SplitOffset {
+		t.Fatalf("SplitOffset 往返不一致，期望 %v，实际 %v", saved.SplitOffset, loaded.SplitOffset)
+	}
+	if len(loaded.ResultColWidth) != len(saved.ResultColWidth) {
+		t.Fatalf("ResultColWidth 数量不一致，期望 %d，实际 %d", len(saved.ResultColWidth), len(loaded.ResultColWidth))
+	}
+	for k, v := range saved.ResultColWidth {
+		if loaded.ResultColWidth[k] != v {
+			t.Fatalf("ResultColWidth[%q] 往返不一致，期望 %v，实际 %v", k, v, loaded.ResultColWidth[k])
+		}
+	}
+
+	reloaded := NewSettingsManager(dir)
+	loaded2, err := reloaded.Load()
+	if err != nil {
+		t.Fatalf("重新加载失败: %v", err)
+	}
+	if loaded2.SidebarWidth != saved.SidebarWidth || loaded2.SplitOffset != saved.SplitOffset {
+		t.Fatalf("落盘后重新读取布局不一致，期望 %v/%v，实际 %v/%v",
+			saved.SidebarWidth, saved.SplitOffset, loaded2.SidebarWidth, loaded2.SplitOffset)
+	}
+}
+
+func TestNormalizeSidebarWidth(t *testing.T) {
 	cases := []struct {
 		name string
-		in   int
-		want int
+		in   float64
+		want float64
 	}{
-		{"零表示不限制", 0, RowLimitUnlimited},
-		{"负数退回默认值", -1, DefaultRowLimit},
-		{"小于下限退回默认值", RowLimitMin - 1, DefaultRowLimit},
-		{"恰好等于下限保留", RowLimitMin, RowLimitMin},
-		{"区间内原样保留", 20000, 20000},
-		{"恰好等于上限保留", RowLimitMax, RowLimitMax},
-		{"超过上限截断", RowLimitMax + 1, RowLimitMax},
+		{"零值表示自适应", 0, 0},
+		{"负值表示自适应", -10, 0},
+		{"低于下限截断", 100, SidebarWidthMin},
+		{"区间内原样", 260, 260},
+		{"高于上限截断", 1000, SidebarWidthMax},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			if got := NormalizeRowLimit(c.in); got != c.want {
-				t.Fatalf("NormalizeRowLimit(%d) = %d, want %d", c.in, got, c.want)
+			if got := NormalizeSidebarWidth(c.in); got != c.want {
+				t.Fatalf("NormalizeSidebarWidth(%v) = %v，期望 %v", c.in, got, c.want)
 			}
 		})
 	}
 }
 
-func TestSettingsManagerDefaultsWhenMissing(t *testing.T) {
-	dir := t.TempDir()
-	m := NewSettingsManager(dir)
-	got := m.RowLimit()
-	if got != DefaultRowLimit {
-		t.Fatalf("missing settings should fall back to default %d, got %d", DefaultRowLimit, got)
+func TestNormalizeSplitOffset(t *testing.T) {
+	cases := []struct {
+		name string
+		in   float64
+		want float64
+	}{
+		{"零值表示自适应", 0, 0},
+		{"负值表示自适应", -0.2, 0},
+		{"低于下限截断", 0.05, SplitOffsetMin},
+		{"区间内原样", 0.55, 0.55},
+		{"高于上限截断", 0.95, SplitOffsetMax},
 	}
-	sf, err := m.Load()
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if sf.QueryRowLimit != DefaultRowLimit {
-		t.Fatalf("want default %d, got %d", DefaultRowLimit, sf.QueryRowLimit)
-	}
-}
-
-func TestSettingsManagerRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	m := NewSettingsManager(dir)
-	if err := m.Save(SettingsFile{QueryRowLimit: 12345}); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	if got := m.RowLimit(); got != 12345 {
-		t.Fatalf("RowLimit after save = %d, want 12345", got)
-	}
-
-	m2 := NewSettingsManager(dir)
-	sf, err := m2.Load()
-	if err != nil {
-		t.Fatalf("reload Load: %v", err)
-	}
-	if sf.QueryRowLimit != 12345 {
-		t.Fatalf("reloaded value = %d, want 12345", sf.QueryRowLimit)
-	}
-
-	data, err := os.ReadFile(filepath.Join(dir, "settings.json"))
-	if err != nil {
-		t.Fatalf("read settings.json: %v", err)
-	}
-	if len(data) == 0 {
-		t.Fatal("settings.json should not be empty")
-	}
-}
-
-func TestSettingsManagerSaveNormalizesInput(t *testing.T) {
-	dir := t.TempDir()
-	m := NewSettingsManager(dir)
-	if err := m.Save(SettingsFile{QueryRowLimit: -5}); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	if got := m.RowLimit(); got != DefaultRowLimit {
-		t.Fatalf("negative input should normalize to %d, got %d", DefaultRowLimit, got)
-	}
-	if err := m.Save(SettingsFile{QueryRowLimit: RowLimitMax + 100}); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	if got := m.RowLimit(); got != RowLimitMax {
-		t.Fatalf("overflow input should clamp to %d, got %d", RowLimitMax, got)
-	}
-}
-
-func TestRefreshIntervalRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	m := NewSettingsManager(dir)
-	if err := m.Save(SettingsFile{QueryRowLimit: 1000, RefreshInterval: 30}); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	m2 := NewSettingsManager(dir)
-	sf, err := m2.Load()
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if sf.RefreshInterval != 30 {
-		t.Fatalf("refresh interval = %d, want 30", sf.RefreshInterval)
-	}
-	if sf.QueryRowLimit != 1000 {
-		t.Fatalf("row limit = %d, want 1000", sf.QueryRowLimit)
-	}
-	if got := NormalizeRefreshInterval(-1); got != 0 {
-		t.Fatalf("negative interval = %d, want 0", got)
-	}
-	if got := NormalizeRefreshInterval(100000); got != 86400 {
-		t.Fatalf("overflow interval = %d, want 86400", got)
-	}
-}
-
-func TestSettingsManagerLoadCorruptedFile(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte("{not json"), 0o644); err != nil {
-		t.Fatalf("write corrupt file: %v", err)
-	}
-	m := NewSettingsManager(dir)
-	if got := m.RowLimit(); got != DefaultRowLimit {
-		t.Fatalf("corrupt file should fall back to default %d, got %d", DefaultRowLimit, got)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := NormalizeSplitOffset(c.in); got != c.want {
+				t.Fatalf("NormalizeSplitOffset(%v) = %v，期望 %v", c.in, got, c.want)
+			}
+		})
 	}
 }

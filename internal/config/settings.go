@@ -24,6 +24,12 @@ type SettingsFile struct {
 	QueryRowLimit   int    `json:"query_row_limit"`            // 查询结果行数上限，0 表示不限制
 	Language        string `json:"language,omitempty"`         // 界面语言代码（zh / en / 自定义语言包），空表示默认语言
 	RefreshInterval int    `json:"refresh_interval,omitempty"` // 定时刷新间隔（秒），0 表示未启用
+	LastSaveDir     string `json:"last_save_dir,omitempty"`    // 上次保存 SQL/导出文件的目录，空表示首次使用
+
+	// 布局记忆：侧边栏宽度、编辑器/结果分割比、结果表列宽在退出时保存，重启恢复。
+	SidebarWidth   float64          `json:"sidebar_width,omitempty"`  // 侧边栏宽度（像素），0 表示自适应
+	SplitOffset    float64          `json:"split_offset,omitempty"`   // 编辑器与结果区上下分割比（0.15~0.85），0 表示自适应
+	ResultColWidth map[string]float64 `json:"result_col_widths,omitempty"` // 结果表列宽：列名 → 宽度（像素）
 }
 
 // SettingsManager 负责 settings.json 的读写与内存缓存。
@@ -64,6 +70,10 @@ func (s *SettingsManager) load() error {
 			QueryRowLimit:   NormalizeRowLimit(sf.QueryRowLimit),
 			Language:        sf.Language,
 			RefreshInterval: NormalizeRefreshInterval(sf.RefreshInterval),
+			LastSaveDir:     sf.LastSaveDir,
+			SidebarWidth:    NormalizeSidebarWidth(sf.SidebarWidth),
+			SplitOffset:     NormalizeSplitOffset(sf.SplitOffset),
+			ResultColWidth:  sf.ResultColWidth,
 		}
 	}
 	s.loaded = true
@@ -99,6 +109,10 @@ func (s *SettingsManager) Save(settings SettingsFile) error {
 		QueryRowLimit:   NormalizeRowLimit(settings.QueryRowLimit),
 		Language:        settings.Language,
 		RefreshInterval: NormalizeRefreshInterval(settings.RefreshInterval),
+		LastSaveDir:     settings.LastSaveDir,
+		SidebarWidth:    NormalizeSidebarWidth(settings.SidebarWidth),
+		SplitOffset:     NormalizeSplitOffset(settings.SplitOffset),
+		ResultColWidth:  settings.ResultColWidth,
 	}
 	s.loaded = true
 	return s.flush()
@@ -136,6 +150,42 @@ func NormalizeRowLimit(v int) int {
 	}
 	if v > RowLimitMax {
 		return RowLimitMax
+	}
+	return v
+}
+
+// 布局记忆的合法区间。0 一律视为「未设置/自适应」。
+const (
+	SidebarWidthMin = 140
+	SidebarWidthMax = 800
+	SplitOffsetMin  = 0.15
+	SplitOffsetMax  = 0.85
+)
+
+// NormalizeSidebarWidth 收敛侧边栏宽度：0 表示自适应；越界截断到合法区间。
+func NormalizeSidebarWidth(v float64) float64 {
+	if v <= 0 {
+		return 0
+	}
+	if v < SidebarWidthMin {
+		return SidebarWidthMin
+	}
+	if v > SidebarWidthMax {
+		return SidebarWidthMax
+	}
+	return v
+}
+
+// NormalizeSplitOffset 收敛上下分割比：0 表示自适应；越界截断到 0.15~0.85。
+func NormalizeSplitOffset(v float64) float64 {
+	if v <= 0 {
+		return 0
+	}
+	if v < SplitOffsetMin {
+		return SplitOffsetMin
+	}
+	if v > SplitOffsetMax {
+		return SplitOffsetMax
 	}
 	return v
 }

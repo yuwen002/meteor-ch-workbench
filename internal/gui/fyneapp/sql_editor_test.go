@@ -1,10 +1,12 @@
 package fyneapp
 
 import (
+	"strings"
 	"testing"
 
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/test"
+	"fyne.io/fyne/v2/widget"
 )
 
 func TestMultiCursorSyncEdit(t *testing.T) {
@@ -71,31 +73,46 @@ func TestEditorCursorAndScrollRestore(t *testing.T) {
 	}
 }
 
+// richSegmentText 拼接 RichText 所有段的文本，应当与编辑器原文完全一致。
+func richSegmentText(e *sqlEditor) string {
+	var b strings.Builder
+	for _, seg := range e.view.Segments {
+		if ts, ok := seg.(*widget.TextSegment); ok {
+			b.WriteString(ts.Text)
+		}
+	}
+	return b.String()
+}
+
+// richColoredNames 返回所有被着色的段的文本（按出现顺序）。
+func richColoredSegments(e *sqlEditor) []string {
+	var out []string
+	for _, seg := range e.view.Segments {
+		if ts, ok := seg.(*widget.TextSegment); ok && ts.Style.ColorName != "" {
+			out = append(out, ts.Text)
+		}
+	}
+	return out
+}
+
 func TestSQLGridTextRoundTrip(t *testing.T) {
 	_ = test.NewApp()
 	e := newSQLEditor()
 	_ = e.EditorObject()
 
-	cases := []struct {
-		name  string
-		input string
-		rows  int
-	}{
-		{"空文本", "", 1},
-		{"单行关键字", "SELECT", 1},
-		{"完整语句", "SELECT * FROM `maas_ops`.`access_log_hourly_local` LIMIT 100", 1},
-		{"末尾空格", "SELECT ", 1},
-		{"两行", "SELECT * FROM t LIMIT 100\nSEfffzcxcvxcvxzcv", 2},
-		{"三行带注释", "-- 注释\nSELECT 1\nFROM t", 3},
+	cases := []string{
+		"",
+		"SELECT",
+		"SELECT * FROM `maas_ops`.`access_log_hourly_local` LIMIT 100",
+		"SELECT ",
+		"SELECT * FROM t LIMIT 100\nSEfffzcxcvxcvxzcv",
+		"-- 注释\nSELECT 1\nFROM t",
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			e.SetText(c.input)
-			if got := e.view.Text(); got != c.input {
-				t.Fatalf("TextGrid 文本与输入不一致: 输入=%q 渲染=%q", c.input, got)
-			}
-			if len(e.view.Rows) != c.rows {
-				t.Fatalf("行数不符: 期望=%d 实际=%d", c.rows, len(e.view.Rows))
+	for _, input := range cases {
+		t.Run(input, func(t *testing.T) {
+			e.SetText(input)
+			if got := richSegmentText(e); got != input {
+				t.Fatalf("着色层文本与输入不一致: 输入=%q 渲染=%q", input, got)
 			}
 		})
 	}
@@ -107,23 +124,17 @@ func TestSQLGridHighlightCells(t *testing.T) {
 	_ = e.EditorObject()
 
 	e.SetText("SELECT id FROM t")
-	if len(e.view.Rows) != 1 {
-		t.Fatalf("应为单行, 实际 %d 行", len(e.view.Rows))
+	colored := richColoredSegments(e)
+	joined := strings.Join(colored, "")
+	if !strings.Contains(joined, "SELECT") {
+		t.Fatalf("SELECT 应为关键字并着色, 着色段=%q", colored)
 	}
-	row := e.view.Rows[0]
-	if len(row.Cells) != len("SELECT id FROM t") {
-		t.Fatalf("列数不符: %d", len(row.Cells))
+	if !strings.Contains(joined, "FROM") {
+		t.Fatalf("FROM 应为关键字并着色, 着色段=%q", colored)
 	}
-	if row.Cells[0].Style == nil {
-		t.Fatalf("S 应为关键字, 未着色")
+	if strings.Contains(joined, "id") {
+		t.Fatalf("id(标识符) 不应着色, 着色段=%q", colored)
 	}
-	if row.Cells[7].Style != nil {
-		t.Fatalf("i(标识符) 不应着色")
-	}
-	if row.Cells[10].Style == nil {
-		t.Fatalf("FROM 中 F 应为关键字, 未着色")
-	}
-	t.Logf("first rune=%q color=%v", row.Cells[0].Rune, row.Cells[0].Style.TextColor())
 }
 
 func TestSQLGridMultilineStyles(t *testing.T) {
@@ -133,16 +144,10 @@ func TestSQLGridMultilineStyles(t *testing.T) {
 
 	input := "SELECT 1\nFROM t\n-- c"
 	e.SetText(input)
-	if len(e.view.Rows) != 3 {
-		t.Fatalf("应为 3 行, 实际 %d", len(e.view.Rows))
-	}
-	if e.view.Rows[0].Cells[0].Style == nil {
-		t.Fatalf("第 1 行 SELECT 未着色")
-	}
-	if e.view.Rows[1].Cells[0].Style == nil {
-		t.Fatalf("第 2 行 FROM 未着色")
-	}
-	if e.view.Rows[2].Cells[0].Style == nil {
-		t.Fatalf("第 3 行注释未着色")
+	joined := strings.Join(richColoredSegments(e), "")
+	for _, want := range []string{"SELECT", "FROM", "-- c"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("着色层缺少 %q, 着色段=%q", want, joined)
+		}
 	}
 }

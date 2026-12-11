@@ -1074,7 +1074,7 @@ P1–P13 已全部收尾，功能面无缺口。本阶段不追新功能，只�
 
 ### P15 Fyne GUI 迁移（Wails → Fyne 原生 Go GUI）
 
-**状态：已完成（2026-11-24 启动；2026-12-08 主体 + 9 项细粒度增强全部迁移完毕）**
+**状态：已完成（2026-11-24 启动；2026-12-08 主体 + 9 项细粒度增强全部迁移完毕；12-09 补齐 3 处体验降级；12-10 修复编辑器对齐 + 标签栏增强）**
 
 **背景**：Wails v3 + Vue 前端方案虽然完成了 P1–P14 全部功能，但带来了三重复杂度——① Vite + Vue + TypeScript 构建链（`npm install` / `npm run build`）与 Go 构建链并存；② Monaco / Vue UI 库体积大（Monaco chunk 2,753 kB）；③ Wails runtime 的桥接层引入隐式性能开销与调试困难。项目实际只需一个单文件原生 GUI 工具，Wails + Web 前端属于过度工程。Fyne v2 提供了纯 Go 的 GUI 方案，能让整个项目收敛为单一 Go 构建链。
 
@@ -1083,7 +1083,7 @@ P1–P13 已全部收尾，功能面无缺口。本阶段不追新功能，只�
 | Phase | 主题 | 工作量 | 状态 |
 |---|---|---|---|
 | Phase 0 | 骨架搭建（main.go 重写 + internal/app 抽离 + fyneapp 窗口骨架） | 小 | ✅ 已完成 |
-| Phase 1 | 核心编辑体验（结果表 widget.Table + 标签页 + 查询取消 + 快捷键） | 中 | ✅ 已完成（含语法高亮） |
+| Phase 1 | 核心编辑体验（结果表 widget.Table + 标签页 + 查询取消 + 快捷键） | 中 | ✅ 已完成（RichText 双层语法高亮 + 像素级对齐） |
 | Phase 2 | 连接管理 + 数据库树 | 中 | ✅ 已完成（协议/TLS/压缩入口已补齐，P15-BUG 已修复） |
 | Phase 3 | 结果集体验（导出 + 分页 + EXPLAIN + 搜索/排序/定时刷新） | 中 | ✅ 主体完成（排序/隐藏列/按值过滤/多条件筛选/单列搜索已补齐） |
 | Phase 4 | 面板 + 侧边栏（历史 + 收藏 + 配置导入导出） | 中 | ✅ 已完成（收藏搜索/重命名已补齐） |
@@ -1124,10 +1124,11 @@ P1–P13 已全部收尾，功能面无缺口。本阶段不追新功能，只�
 #### P15-1.2 标签页系统
 
 **方案**：
-- `container.NewAppTabs` + `container.NewTabItem(title, content)`。
-- 每个 TabItem 内容 = 一个独立的 `fyneapp.QueryTab` struct（SQL + 结果 + 状态 + 取消句柄）。
-- 切换标签恢复 SQL 编辑器内容；关闭标签前 `CancelQuery(tab.queryID)`。
+- 最初用 `container.NewAppTabs` + `container.NewTabItem`；2026-12-10 起改为自绘 `CustomTabBar`（`tab_bar.go`），支持选中/悬停样式、悬停关闭按钮、标题截断与右键批量关闭（其他/左侧/右侧）。
+- 每个标签对应一个独立的 `fyneapp.QueryTab` struct（SQL + 结果 + 状态 + 取消句柄 + 滚动/光标位置）。
+- 切换标签保存并恢复编辑器内容 / 滚动 / 光标；关闭标签前 `CancelQuery(tab.queryID)`。
 - 持久化复用现有 `config.TabsManager`（`tabs.json`）。
+- 详见 P15-E4。
 
 #### P15-1.3 查询取消
 
@@ -1135,12 +1136,12 @@ P1–P13 已全部收尾，功能面无缺口。本阶段不追新功能，只�
 - 执行前生成 UUID 作为 queryID，存入按钮状态；运行中按钮变为「取消」。
 - 取消调用 `Backend().CancelQuery(queryID)`，Go 侧 `context.Canceled` 映射为 `QueryResult.Error = "查询已取消"`。
 
-#### P15-1.4 SQL 语法高亮（可选）
+#### P15-1.4 SQL 语法高亮（✅ 已落地，双层叠加方案）
 
 **方案**（两种路线）：
 - **路线 A（轻量）**：用 `fyne.io/fyne/v2/widget` 的富文本 + 自定义 `text.SegmentStyle` 着色关键字，性能好但效果有限。
 - **路线 B（完整）**：接入 `github.com/fyne-io/monaco`（Fyne 官方 Monaco 绑定），体积约 2MB，与原 Wails 版一致。
-- **决策**：Phase 1 先不做，用原生 `widget.Entry` 纯文本跑通全部功能后再评估。
+- **最终落地**：采用路线 A 演进版——「透明 `widget.Entry` 输入层 + 只读 `widget.RichText` 着色层」叠放（`sql_editor.go` + `sql_highlight.go`），词法级解析着色关键字 / 函数 / 类型 / 字符串 / 数字 / 注释，3 万 token 降级纯文本。2026-12-10 修复 TextGrid 字宽取整导致的对齐错位（见 P15-E1/E2）。未引入 Monaco 依赖。
 
 ### P15-BUG 连接编辑丢失协议 / TLS / 压缩设置 ✅ 已完成
 
@@ -1184,7 +1185,7 @@ P1–P13 已全部收尾，功能面无缺口。本阶段不追新功能，只�
 | P15-C3 | 复制全部为 INSERT / 复制全部列名 | ✅ 已完成 |
 | P15-C4 | 空结果集空态提示 | ✅ 已完成 |
 | P15-C5 | 定时刷新倒计时显示 + 间隔持久化 | ✅ 已完成 |
-| P15-C6 | 单击表预览 `LIMIT 10` | ✅ 已完成 |
+| P15-C6 | 单击表预览（初版 `LIMIT 10` 覆盖当前编辑器；12-10 起改为新标签打开 `LIMIT 100`，见 P15-E5） | ✅ 已完成 |
 | P15-C7 | 集群节点生成 `remote()` 查询（`cluster()` 已有） | ✅ 已完成 |
 | P15-C8 | 操作成功短暂提示（复制 / 导出等） | ✅ 已完成 |
 | P15-C9 | 配置导入报告（分组 / 连接数） | ✅ 已完成 |
@@ -1205,6 +1206,35 @@ P1–P13 已全部收尾，功能面无缺口。本阶段不追新功能，只�
 **顺带修复**：`keyColumnIndices` 唯一列判断未跳过当前行的缺陷（导致退化为全列定位）。
 **关键字提示核查**：关键字 / 函数 / 类型候选 + 上下文感知已完整在位，无需迁移。
 
+### P15-E 编辑器对齐修复 + 标签栏增强（2026-12-10 完成）
+
+实机截图反馈 SQL 编辑器「窗口没对齐 / 光标与文字不同行 / 左右不对齐」。根因与落地：
+
+| 子项 | 问题 / 内容 | 状态 |
+|---|---|---|
+| P15-E1 | 垂直 / 首字符错位：移除 `sqlCodeLayout` 偏移，着色层与 Entry 共享 `(8,8)` 文字起点 | ✅ 已完成 |
+| P15-E2 | 水平累积错位：着色层由 `TextGrid`（字宽取整 8.42→8px）改用 `RichText` 段布局，共用真实字宽；新增 `transparentHighlightTheme` | ✅ 已完成 |
+| P15-E3 | 自绘标签栏 `tab_bar.go`（`CustomTabBar`）替代 `container.AppTabs`，右键批量关闭 + 悬停关闭 + 标题截断 | ✅ 已完成 |
+| P15-E4 | 标签自动标题（未命名 N → 首行 SQL）、`Ctrl+S` 保存 SQL 文件、`F2` 重命名标签 | ✅ 已完成 |
+| P15-E5 | 单击预览 / 双击表视图改为在新标签打开查询，不覆盖当前编辑内容 | ✅ 已完成 |
+
+| P15-E6 | 多光标额外位置底色高亮补回（RichText `codeInline` 段 + 半透明蓝背景，宽高与普通段一致不影响对齐） | ✅ 已完成 |
+
+**回归**：新增 `editor_align_probe_test.go` / `multiline_align_probe_test.go` / `multicursor_highlight_test.go`，改写 `sql_editor_test.go` 为 RichText 段断言；`go build` / `go vet` / `go test ./...` 全绿。
+
+### P15-F 布局记忆（2026-12-11 完成）
+
+对比旧版 Vue 版发现 Fyne 版仅记住标签页与部分设置，窗口内布局（侧边栏宽度、编辑器/结果分割比、结果表列宽）在重启后丢失，属唯一较明显的体验降级。补齐：
+
+| 子项 | 内容 | 状态 |
+|---|---|---|
+| P15-F1 | `SettingsFile` 新增 `SidebarWidth` / `SplitOffset` / `ResultColWidth` 字段，随 `settings.json` 全量写回；新增 `NormalizeSidebarWidth` / `NormalizeSplitOffset` 边界收敛 | ✅ 已完成 |
+| P15-F2 | `MainWindow` 退出时 `saveLayout()` 写回三项；启动时恢复为「用户值」，未设置则走窗口尺寸自适应 | ✅ 已完成 |
+| P15-F3 | 上下分割条手动拖动可被识别（`lastAutoSplit` 比对），拖动后不再被自适应覆盖 | ✅ 已完成 |
+| P15-F4 | 结果表列宽按列名缓存：`setColumnWidths` 命中恢复值优先，双击自适应后写回缓存，退出时 `ColumnWidths()` 持久化 | ✅ 已完成 |
+
+**回归**：新增 `TestSettingsManager_LayoutRoundTrip` / `TestNormalizeSidebarWidth` / `TestNormalizeSplitOffset`；`go build` / `go vet` / `go test ./...` 全绿。
+
 ---
 
 ## 明确不做
@@ -1214,7 +1244,7 @@ P1–P13 已全部收尾，功能面无缺口。本阶段不追新功能，只�
 - 引入 AG Grid / Handsontable 等重型表格库
 - 自动 SQL 格式化、连接池参数 UI 化
 - Parquet / ClickHouse Native 结果导出（依赖体积大、收益低，CSV / TSV / JSONL 已覆盖分析场景）
-- **P15 期间不做**：SQL 语法高亮（路线 A 效果有限、路线 B 会拉回 Monaco 依赖；纯文本编辑器足够完成核心查询功能）
+- **不引入 Monaco**：SQL 语法高亮已用路线 A 演进版（RichText 着色层）落地，效果满足需求，不接入 `fyne-io/monaco` 以避免拉回重量级依赖（原「P15 期间不做语法高亮」决策已于迁移后期调整，见 P15-1.4 / P15-E）
 
 ## 实施约定
 

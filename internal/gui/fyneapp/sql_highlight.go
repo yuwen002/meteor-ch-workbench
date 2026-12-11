@@ -288,6 +288,31 @@ func (t transparentTextGridTheme) Color(name fyne.ThemeColorName, variant fyne.T
 	return t.Theme.Color(name, variant)
 }
 
+// 多光标额外位置在着色层的高亮底色（半透明蓝，不遮挡下层文字）。
+var multiCursorHighlightBG = color.NRGBA{R: 70, G: 150, B: 255, A: 120}
+
+// transparentHighlightTheme 用于 RichText 着色层：解析语法高亮自定义色名，
+// 并让背景/描边透明（只叠文字），其余颜色回落到基础主题。
+// ColorNameInputBackground 例外：它用于 inline-code 段的背景矩形，这里返回
+// 多光标高亮色，使被标记为 codeInline 的字符显示底色。普通文本段不绘制背景，
+// 因此不受影响（Entry 输入层用独立的 transparentEntryTheme，仍保持全透明）。
+type transparentHighlightTheme struct {
+	fyne.Theme
+}
+
+func (t transparentHighlightTheme) Color(name fyne.ThemeColorName, variant fyne.ThemeVariant) color.Color {
+	switch name {
+	case theme.ColorNameBackground, theme.ColorNameInputBorder:
+		return color.NRGBA{}
+	case theme.ColorNameInputBackground:
+		return multiCursorHighlightBG
+	}
+	if c, ok := sqlHighlightPalette[name]; ok {
+		return c
+	}
+	return t.Theme.Color(name, variant)
+}
+
 type completionItem struct {
 	Label      string
 	Detail     string

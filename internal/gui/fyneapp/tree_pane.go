@@ -2,15 +2,15 @@ package fyneapp
 
 import (
 	"fmt"
-	"fyne.io/fyne/v2"
-	"fyne.io/fyne/v2/container"
-	"fyne.io/fyne/v2/dialog"
-	"fyne.io/fyne/v2/widget"
-	"github.com/yuwen002/meteor-ch-workbench/internal/clickhouse"
 	"image/color"
 	"strconv"
 	"strings"
 	"time"
+
+	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/dialog"
+	"fyne.io/fyne/v2/widget"
+	"github.com/yuwen002/meteor-ch-workbench/internal/clickhouse"
 )
 
 func parseNodeID(id widget.TreeNodeID) (kind string, parts []string) {
@@ -43,7 +43,9 @@ func (mw *MainWindow) buildUI() {
 	mw.editor = newSQLEditor()
 	mw.editor.SetText(tr("-- Ctrl+Enter 执行查询\nSELECT 1"))
 	mw.editor.SetHintSources(mw.knownColumns, mw.knownTables)
-	// 编辑器默认提示随语言更新；用户已改写内容时不动
+	mw.editor.OnContentChanged = func(text string) {
+		mw.syncActiveTabTitle(text)
+	}
 	mw.addLocalizer(func() {
 		hint := tr("-- Ctrl+Enter 执行查询\nSELECT 1")
 		oldHintEn := "-- Ctrl+Enter to run query\nSELECT 1"
@@ -61,6 +63,16 @@ func (mw *MainWindow) buildUI() {
 	mw.resultTable = NewResultTable()
 	mw.resultTable.OnCellEdit(mw.onCellEdit)
 	mw.resultTable.SetOnRightClick(mw.onResultTableRightClick)
+
+	mw.tabBar = newCustomTabBar()
+	mw.tabBar.onSelected = mw.onTabSelected
+	mw.tabBar.onClose = mw.closeTabAt
+	mw.tabBar.onRename = mw.renameTabAt
+	mw.tabBar.onCloseOther = mw.closeOtherTabs
+	mw.tabBar.onCloseLeft = mw.closeLeftTabs
+	mw.tabBar.onCloseRight = mw.closeRightTabs
+	mw.tabBar.onNew = mw.onNewTab
+
 	mw.rebuildAppTabs()
 }
 
@@ -394,47 +406,20 @@ func (mw *MainWindow) loadConnectionMeta(connID string) {
 }
 
 func (mw *MainWindow) rebuildAppTabs() {
-	if len(mw.tabItems) == 0 {
-		if len(mw.tabs) == 0 {
-			mw.tabs = append(mw.tabs, NewQueryTab(""))
-		}
+	mw.tabItems = make([]*tabItemData, 0, len(mw.tabs))
+	for _, t := range mw.tabs {
+		ti := &tabItemData{tab: t}
+		mw.tabItems = append(mw.tabItems, ti)
+	}
+	if mw.activeIdx >= len(mw.tabItems) {
 		mw.activeIdx = 0
 	}
-	var items []*container.TabItem
-	for _, t := range mw.tabs {
-		title := t.Title
-		if t.Executing {
-			title = "... " + title
-		}
-		ti := &tabItemData{
-			TabItem: container.NewTabItem(title, container.NewVBox()),
-			tab:     t,
-		}
-		mw.tabItems = append(mw.tabItems, ti)
-		items = append(items, ti.TabItem)
-	}
-	mw.appTabs = container.NewAppTabs(items...)
-	mw.appTabs.OnSelected = func(sel *container.TabItem) {
-		for i, ti := range mw.tabItems {
-			if ti.TabItem == sel {
-				mw.onTabSelected(i)
-				return
-			}
-		}
-	}
+	mw.tabBar.SetItems(mw.tabItems, mw.activeIdx)
+	mw.tabBar.SelectIndex(mw.activeIdx)
 }
 
 func (mw *MainWindow) refreshAppTabs() {
-	var items []*container.TabItem
-	for _, ti := range mw.tabItems {
-		title := ti.tab.Title
-		if ti.tab.Executing {
-			title = "... " + title
-		}
-		ti.TabItem.Text = title
-		items = append(items, ti.TabItem)
-	}
-	mw.appTabs.SetItems(items)
+	mw.tabBar.SetItems(mw.tabItems, mw.activeIdx)
 }
 
 func (mw *MainWindow) refreshSidebar() {
@@ -520,14 +505,17 @@ func (mw *MainWindow) onSidebarSelected(id widget.TreeNodeID) {
 	switch kind {
 	case "conn":
 		mw.activeConnID = parts[0]
+		mw.syncConnSelect()
 		mw.status.SetText(fmt.Sprintf(tr("已选择连接: %s"), mw.connName(mw.activeConnID)))
 		mw.sidebar.Refresh()
 	case "tbl", "view":
 		mw.activeConnID = parts[0]
+		mw.syncConnSelect()
 		mw.status.SetText(fmt.Sprintf(tr("已选择: %s.%s（预览中...）"), parts[1], parts[2]))
 		mw.scheduleTablePreview(id)
 	case "db":
 		mw.activeConnID = parts[0]
+		mw.syncConnSelect()
 		mw.status.SetText(fmt.Sprintf(tr("已选择数据库: %s"), parts[1]))
 	}
 }
@@ -547,23 +535,21 @@ func (mw *MainWindow) scheduleTablePreview(id widget.TreeNodeID) {
 			if (kind != "tbl" && kind != "view") || len(parts) < 3 {
 				return
 			}
-			mw.activeConnID = parts[0]
-			sql := fmt.Sprintf("SELECT * FROM `%s`.`%s` LIMIT 10", parts[1], parts[2])
-			mw.editor.SetText(sql)
-			mw.status.SetText(fmt.Sprintf(tr("正在预览: %s"), sql))
-			mw.onRunQuery()
+			connID := parts[0]
+			dbName := parts[1]
+			objName := parts[2]
+			mw.openTableInNewTab(connID, dbName, objName)
 		})
 	})
 }
 
-// onTableDoubleClick 双击表/视图节点：直接填充 SELECT 并执行，结果展示在下方结果区。
+// onTableDoubleClick 双击表/视图节点：在新标签打开 SELECT 查询。
 func (mw *MainWindow) onTableDoubleClick(id widget.TreeNodeID) {
 	if mw.previewTimer != nil {
 		mw.previewTimer.Stop()
 		mw.previewTimer = nil
 	}
 	kind, parts := parseNodeID(id)
-	// 集群节点双击：生成 cluster() 查询片段并填入编辑器
 	if kind == "cluster_node" && len(parts) >= 3 {
 		mw.activeConnID = parts[0]
 		clusterName := parts[1]
@@ -578,15 +564,7 @@ func (mw *MainWindow) onTableDoubleClick(id widget.TreeNodeID) {
 	if len(parts) < 3 {
 		return
 	}
-	connID := parts[0]
-	dbName := parts[1]
-	objName := parts[2]
-	mw.activeConnID = connID
-	fullName := fmt.Sprintf("`%s`.`%s`", dbName, objName)
-	sqlText := fmt.Sprintf("SELECT * FROM %s LIMIT 100", fullName)
-	mw.editor.SetText(sqlText)
-	mw.status.SetText(fmt.Sprintf(tr("正在查询: %s"), sqlText))
-	mw.onRunQuery()
+	mw.openTableInNewTab(parts[0], parts[1], parts[2])
 }
 
 func (mw *MainWindow) updateStatus() {

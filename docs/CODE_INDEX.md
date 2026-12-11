@@ -1,7 +1,7 @@
 # 代码索引
 
 > 按文件列出职责、关键入口与依赖关系，便于人和 AI 快速定位。
-> 更新时间：2026-11-27
+> 更新时间：2026-12-10
 
 ---
 
@@ -38,7 +38,8 @@ meteor-ch-workbench/
 │           ├── connection_actions.go 连接测试 / 连接 / 重连 / 断开
 │           ├── query_actions.go     查询执行 / EXPLAIN / 查询设置 / 定时刷新
 │           ├── result_actions.go    单元格编辑待提交 / 筛选 / 结果右键菜单 / SQL 改写
-│           ├── tab_actions.go       标签新建 / 重命名 / 关闭 / 保存 / 恢复
+│           ├── tab_bar.go           自绘标签栏 CustomTabBar + tabBarButton（选中/悬停样式 + 右键菜单 + 标题截断）
+│           ├── tab_actions.go       标签新建/重命名/关闭（含批量）/保存/恢复 + 保存 SQL 文件 + 表在新标签打开
 │           ├── editor_actions.go    编辑器快捷操作 / 连接选择 / 文件夹排序
 │           ├── result_table.go      Table 包装器：BaseWidget + TableWithHeaders + filteredRows 搜索过滤 + SecondaryTappable 右键菜单
 │           ├── result_export.go     ShowFileSave 对话框 + ExportResultTo 直写
@@ -78,41 +79,49 @@ main.go
 
 ## Fyne GUI 层 (`internal/gui/fyneapp/`)
 
-### main_window.go（约 715 行）及拆分文件
+### main_window.go（约 813 行）及拆分文件
 2026-12-08 将原 2810 行的单文件按职责拆分，同包内直接调用，无行为变化：
 
 | 文件 | 职责 |
 |---|---|
-| `main_window.go` | `MainWindow` 结构体、构造、布局（`fixedWidthLayout` / `ApplyAdaptiveLayout`）、快捷键注册、主菜单、语言切换与文案刷新 |
-| `tree_pane.go` | `parseNodeID`、Tree 构建 / 渲染 / 懒加载、连接状态圆点、侧边栏刷新与选中、Tree 右键菜单、`onTableDoubleClick` |
+| `main_window.go` | `MainWindow` 结构体、构造、布局（`fixedWidthLayout` / `ApplyAdaptiveLayout`）、快捷键注册（Ctrl+Enter / Ctrl+D / Ctrl+S / F2）、主菜单、语言切换与文案刷新 |
+| `tree_pane.go` | `parseNodeID`、Tree 构建 / 渲染 / 懒加载、连接状态圆点、侧边栏刷新与选中、Tree 右键菜单、单击预览 / 双击表在新标签打开 |
 | `tree_dragdrop.go` | Tree 拖拽排序、放置指示线与文件夹移动 |
 | `connection_actions.go` | 连接测试 / 连接 / 重连 / 断开 |
 | `query_actions.go` | `onRunQuery` / `runQueryInTab`、EXPLAIN 多模式、查询设置、定时刷新 |
 | `result_actions.go` | 待提交单元格编辑、多条件筛选、结果右键菜单、`guessTargetTable` |
-| `tab_actions.go` | 标签新建 / 重命名 / 关闭 / 保存 / 恢复 |
+| `tab_bar.go` | 自绘标签栏 `CustomTabBar` + `tabBarButton`：选中 / 悬停样式、悬停关闭按钮、标题 18 rune 截断、右键菜单（重命名 / 关闭 / 关闭其他 / 关闭左侧 / 关闭右侧）；替代旧的 `container.AppTabs` |
+| `tab_actions.go` | 标签新建 / 重命名 / 关闭（含批量关闭左侧/右侧/其他）/ 保存 / 恢复、`onSaveSQLFile`（Ctrl+S 另存为 .sql）、`syncActiveTabTitle`（自动标题）、`openTableInNewTab` |
 | `editor_actions.go` | 注释 / 清空 / 格式化、连接选择、文件夹与连接排序 |
 
-关键结构体仍为 `MainWindow`（持有 sidebar/sidebarScroll/lastSelectedNode/editor/resultTable/appTabs/tabs/connections/folders/dbCache/connStates/pageSize/pageOffset/autoRefresh/refreshStop/pendingEdits/localizers）。
+关键结构体仍为 `MainWindow`（持有 sidebar/sidebarScroll/lastSelectedNode/editor/resultTable/**tabBar**/tabs/connections/folders/dbCache/connStates/pageSize/pageOffset/autoRefresh/refreshStop/pendingEdits/localizers）。
+2026-12-10 起 `appTabs *container.AppTabs` 已改为 `tabBar *CustomTabBar`；侧边栏的 `appTabs` 保留在 `side_panels.go`，二者不再混淆。
 
 `editor` 字段类型为 `*sqlEditor`（见 `sql_editor.go`）；`knownTables()` / `knownColumns()` 为自动补全提供表名与结果集字段候选；`completionShortcut`（Ctrl/Cmd+Space）注册到 Canvas 触发补全。
 
-### sql_editor.go (~9 KB)
-SQL 编辑器「双层」实现：
-- `sqlEditor` 嵌入 `*widget.Entry`（真实输入层）+ 内嵌 `view *sqlCodeView`（只读 RichText 着色层），`EditorObject()` 返回 `container.NewScroll(container.NewStack(view, Entry))`
-- `Theme()` 覆写为 `transparentEntryTheme`：把 `Foreground` / `PlaceHolder` / `InputBackground` 置为全透明，使 Entry 只保留光标与选区，文字由下层 RichText 显示；构造时需 `ExtendBaseWidget(e)` 才能让覆写生效
-- Entry 与 RichText 均 `Wrapping = TextWrapOff`，由外层 `container.Scroll` 统一滚动，保证两层行高一致、不产生错位
-- `refreshView()`：`tokenizeSQL` + `buildSQLSegments` 重新生成着色段；超过 3000 行或 3 万 token 降级为单段纯文本
+### sql_editor.go (~16 KB)
+SQL 编辑器「双层」实现（2026-12-10 对齐修复）：
+- `sqlEditor` 嵌入 `*widget.Entry`（真实输入层）+ `view *widget.RichText`（只读着色层），`EditorObject()` 返回 `container.NewScroll(container.NewStack(codeTheme, inputTheme))`
+- **对齐根因与修复**：旧着色层用 `widget.TextGrid`，其把等宽字宽取整（真实 `8.421875px` → `8px`），每字符累积约 0.42px，长 SQL 下光标与着色文字左右错位；同时旧 `sqlCodeLayout` 给着色层加了 top/bottom 偏移，与 Entry 内部 `(8,8)` 文字起点不一致，导致垂直与首字符错位。现改用与 Entry 内部同款 `RichText` 段布局，二者共享相同 `innerPadding` 与真实字宽算法，去掉所有额外偏移即可像素级重合。`sqlCodeLayout` 已删除。
+- `transparentEntryTheme`：把 Entry 的 `Foreground` / `PlaceHolder` / `InputBackground` 置为全透明，只保留光标与选区；构造时 `ExtendBaseWidget(e)` 让覆写生效
+- `codeTheme` 用 `transparentHighlightTheme` 包裹 RichText，解析语法高亮自定义色名并让背景/描边透明；`fixEntryTheme()` 同时刷新 `codeTheme`，防止主题把高亮色重置为默认前景色
+- Entry 与 RichText 均 `Wrapping = TextWrapOff`，由外层 `container.Scroll` 统一滚动；首次着色延迟到主题包裹完成后执行
+- `refreshView()`：`tokenizeSQL` → `applyHighlight` 逐 rune 记录样式（含空白），按「样式 + 是否多光标」合并为 `TextSegment`；额外光标所在 rune 用 `sqlCursorSegmentStyle`（基于 `RichTextStyleCodeInline`，绘制半透明蓝底色且宽度与普通段一致）；空文本 / 超过 3000 行 / 3 万 token 降级为单段纯文本
+- 多光标：`AddCursorHere` / `ClearCursors` / `insertAtAllCursors` / `deleteAtAllCursors` 均会 `refreshView()` 重绘高亮（同步输入/删除后位置已变，需二次刷新）
+- `OnContentChanged func(text string)` 外部钩子：文本变化时回调（用于同步标签自动标题）
 - `TriggerCompletion()` / `showCompletion()` / `insertCompletion()`：Tab 或 Ctrl/Cmd+Space 唤出 `widget.PopUp` + `widget.List` 补全浮层，候选来自 `sqlCompletionCandidates`（字段 > 表 > 关键字 > 函数 > 类型）
 - `TypedKey` 拦截 Tab：浮层已显示时插入首项，否则触发补全；`TypedRune` 输入空格时收起浮层
+- 对齐回归测试：`editor_align_probe_test.go`（文字起点 + 真实字宽）、`multiline_align_probe_test.go`（多行长 SQL 对齐）
 
-### sql_highlight.go (~9 KB)
+### sql_highlight.go (~10 KB)
 SQL 词法分析与高亮/补全的纯逻辑层（无 UI 依赖，可单测）：
 - `tokenizeSQL`：rune 级词法分析，识别 `--` / `#` / `/* */` 注释、单双引号与反引号字符串、数字、标识符
 - `classifySQLWord`：二分查找把单词归类为关键字 / 函数 / 类型 / 标识符（列表大小写不敏感，`init` 中预排序）
 - `sqlKeywordList` / `sqlFuncList` / `sqlTypeList`：内置 ClickHouse 关键字、常用函数、数据类型清单
-- `sqlHighlightStyle` / `buildSQLSegments`：每类 token 映射到不同 `RichTextStyle`（颜色名 + 粗体）
-- `sqlHighlightPalette` + `sqlHighlightTheme`：为自定义颜色名（`sqlKeyword` 等）提供实际颜色值；`sqlCodeView.Theme()` 返回该主题以让 RichText 取到颜色
-- `sqlCompletionCandidates`：前缀过滤 + 去重 + 按类别优先级稳定排序；`completionItem{Label, Detail}`
+- `sqlKindColorName` / `sqlGridStyle`：token 类型 → 自定义颜色名（`sqlKeyword` 等）→ `TextGridStyle`（`sqlGridStyle` 仅供旧测试覆盖）；编辑器实际着色走 `sqlTokenSegmentStyle` / `sqlPlainSegmentStyle`（在 `sql_editor.go`）
+- `sqlHighlightPalette` + `transparentTextGridTheme` / `transparentHighlightTheme`：为自定义颜色名提供实际颜色值并让背景/描边透明；后者供 RichText 着色层使用，且其 `ColorNameInputBackground` 返回 `multiCursorHighlightBG`（半透明蓝）作为多光标底色
+- `multiCursorHighlightBG`：多光标额外位置的高亮底色（半透明蓝）
+- `sqlCompletionCandidates`：前缀过滤 + 去重 + 按类别优先级稳定排序；`completionItem{Label, Detail, InsertText}`
 - `wordPrefixAt` / `isCompletionRune` / `sqlRowColFromTextPos` / `sqlDefaultStyle` 等辅助函数
 - 单测：`sql_highlight_test.go`（表驱动，覆盖空串 / 注释 / 字符串 / 数字 / 判类边界 / 往返拼接 / 补全优先级 / 前缀解析 / 行列换算）
 
@@ -165,10 +174,18 @@ Tree 节点自定义控件，绕过 Fyne Tree 无公开选中 API / 节点定制
 
 ### tabs.go (2.8 KB)
 QueryTab + 持久化工具：
-- `QueryTab` 结构体：ID / Title / SQL / QueryID / Executing / Result（clickhouse.QueryResult）
+- `QueryTab` 结构体：ID / Title / SQL / QueryID / Executing / Result（clickhouse.QueryResult）/ ScrollOffset / CursorOffset
 - `splitTabsFromBackend` / `restoreTabsFromBackend`：Backend().LoadTabs / SaveTabs 序列化/反序列化
-- `NewQueryTab(sql)` 默认标题 "新查询"
+- `NewQueryTab(sql)`：标题取首个非空、非注释行的前 40 字符；空 SQL 用 `untitledCounter` 生成「未命名 N」（避免多标签重名）
 - 辅助函数：`splitLines` / `trimSpace` / `looksLikeSelect`（SELECT/WITH/SHOW/DESCRIBE/EXPLAIN）/ `appendLimitOffset`（已有 LIMIT 时跳过，OFFSET>0 时拼 LIMIT n OFFSET m）
+
+### tab_actions.go（标签与文件操作）
+- `onNewTab` / `onRenameTab` / `renameTabAt` / `onCloseTab` / `closeTabAt`：单标签增删改，关闭时取消运行中的查询、修正 `activeIdx`、恢复邻接标签
+- `closeOtherTabs` / `closeLeftTabs` / `closeRightTabs`：标签右键菜单的批量关闭，均保留至少一个标签
+- `onSaveSQLFile`：Ctrl+S / 文件菜单 / 工具栏「保存 SQL 到文件」，走 `dialog.ShowFileSave` 写 `.sql`；空编辑器提示
+- `sanitizeFilename(name)`：替换 Windows 非法文件名字符、限长 80 字符
+- `syncActiveTabTitle(text)`：仅对「未命名 N」自动标题，取首个非空非注释行（≤40 字符 + `...`）更新标签标题；由 `editor.OnContentChanged` 触发
+- `openTableInNewTab(connID, db, obj)`：单击预览 / 双击表视图时新建标签执行 `SELECT * FROM ... LIMIT 100`，不覆盖当前编辑内容
 
 ### app_state.go (0.2 KB)
 Backend() 全局单例 + Shutdown() 入口。
@@ -300,6 +317,21 @@ internal/config/
   ├── saved_sql_test.go         收藏持久化
   ├── settings_test.go          设置持久化
   └── tabs_test.go              标签页持久化
+
+internal/gui/fyneapp/
+  ├── editor_align_probe_test.go     着色层与 Entry 文字起点 + 真实字宽对齐（12-10）
+  ├── multiline_align_probe_test.go  多行长 SQL 双层对齐（12-10）
+  ├── sql_highlight_test.go          SQL 词法分析与补全优先级
+  ├── sql_editor_test.go             多光标同步 / 光标滚动恢复 / RichText 文本往返与着色
+  ├── multicursor_highlight_test.go  多光标底色段 / 无光标无底色 / 底色色值 / 加高亮后仍对齐
+  ├── sql_rewrite_test.go            ORDER BY / WHERE / EXPLAIN / 投影裁剪
+  ├── ddl_test.go                    ClickHouse DDL 生成
+  ├── connection_dialog_test.go      连接编辑字段保留回归
+  ├── i18n_test.go / i18n_multipack_test.go  翻译兜底 / 多语言包注册
+  ├── migration_enhance_test.go      定位列唯一判断等迁移增强
+  ├── completion_context_test.go     上下文感知补全
+  ├── result_insert_all_test.go      复制全部为 INSERT
+  └── tree_wrapper_test.go           Tree 双击判定
 ```
 
 全部采用表驱动 + 中文用例名 + 覆盖正常/边界/往返。

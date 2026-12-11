@@ -3,12 +3,99 @@ package fyneapp
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 
 	"github.com/yuwen002/meteor-ch-workbench/internal/clickhouse"
 )
+
+// resultCell 是结果表格的单元格：内嵌 Label 保持原有渲染，
+// 并实现 Tappable / DoubleTappable 以便接管单击与双击事件。
+// 之所以自研而不用裸 Label，是因为 Fyne 的双击命中测试只在实现了
+// Tappable/DoubleTappable 的对象上生效，裸 Label 会被上层 Table 拦截，
+// 导致 shell 上的 DoubleTapped 永远收不到。
+type resultCell struct {
+	*widget.Label
+	owner *ResultTable
+	row   int
+	col   int
+}
+
+func newResultCell(rt *ResultTable) *resultCell {
+	c := &resultCell{owner: rt}
+	c.Label = widget.NewLabel("")
+	c.Wrapping = fyne.TextWrapOff
+	c.Truncation = fyne.TextTruncateEllipsis
+	return c
+}
+
+func (c *resultCell) Tapped(e *fyne.PointEvent) {
+	if c.owner == nil || c.col < 0 {
+		return
+	}
+	c.owner.scheduleCellTap(c, e)
+}
+
+func (c *resultCell) DoubleTapped(e *fyne.PointEvent) {
+	if c.owner == nil || c.col < 0 {
+		return
+	}
+	c.owner.cancelPendingTap()
+	const edge = 8.0
+	x := e.Position.X
+	if x <= edge && c.col > 0 {
+		c.owner.autoFitColumn(c.col - 1)
+	} else {
+		c.owner.autoFitColumn(c.col)
+	}
+}
+
+func (rt *ResultTable) scheduleCellTap(c *resultCell, e *fyne.PointEvent) {
+	rt.cancelPendingTap()
+	if e.Position.X <= 8.0 || e.Position.X >= c.Size().Width-8.0 {
+		return
+	}
+	targetCol, targetRow := c.col, c.row
+	delay := fyne.CurrentApp().Driver().DoubleTapDelay()
+	rt.pendingTap = time.AfterFunc(delay, func() {
+		fyne.Do(func() {
+			rt.pendingTap = nil
+			rt.selectCell(targetCol, targetRow)
+		})
+	})
+}
+
+func (rt *ResultTable) cancelPendingTap() {
+	if rt.pendingTap != nil {
+		rt.pendingTap.Stop()
+		rt.pendingTap = nil
+	}
+}
+
+func (rt *ResultTable) selectCell(visibleCol, tableRow int) {
+	if rt.result == nil || visibleCol < 0 || tableRow < 0 {
+		return
+	}
+	actualRow := tableRow
+	if rt.searchText != "" && rt.filteredRows != nil {
+		if tableRow >= len(rt.filteredRows) {
+			return
+		}
+		actualRow = rt.filteredRows[tableRow]
+	}
+	originalCol := rt.originalCol(visibleCol)
+	if originalCol < 0 {
+		return
+	}
+	rt.lastCol = originalCol
+	rt.lastRow = actualRow
+	if rt.onCellEdit != nil {
+		rt.onCellEdit(originalCol, actualRow)
+	}
+}
 
 type ResultTable struct {
 	table        *widget.Table
@@ -34,6 +121,14 @@ type ResultTable struct {
 
 	lastCol int
 	lastRow int
+
+	// savedColWidths 是从 settings.json 恢复的列宽缓存（列名 → 宽度）。
+	// 命中时优先使用，用户双击自适应后覆盖并写回。
+	savedColWidths map[string]float64
+	// widths 记录当前结果各列的最终宽度（列名 → 宽度），供退出时持久化。
+	widths map[string]float64
+
+	pendingTap *time.Timer
 }
 
 func NewResultTable() *ResultTable {
@@ -57,10 +152,13 @@ func NewResultTable() *ResultTable {
 			return rows, len(rt.visibleColList)
 		},
 		func() fyne.CanvasObject {
-			return widget.NewLabel("")
+			return newResultCell(rt)
 		},
 		func(id widget.TableCellID, o fyne.CanvasObject) {
-			cell := o.(*widget.Label)
+			cell := o.(*resultCell)
+			cell.row = id.Row
+			cell.col = id.Col
+			cell.Truncation = fyne.TextTruncateEllipsis
 			if rt.result == nil {
 				cell.SetText("")
 				return
@@ -91,13 +189,16 @@ func NewResultTable() *ResultTable {
 	)
 
 	rt.table.CreateHeader = func() fyne.CanvasObject {
-		l := widget.NewLabel("")
+		l := newResultCell(rt)
 		l.Importance = widget.HighImportance
 		return l
 	}
 	rt.table.UpdateHeader = func(id widget.TableCellID, o fyne.CanvasObject) {
+		cell := o.(*resultCell)
+		cell.row = id.Row
+		cell.col = id.Col
 		if rt.result == nil {
-			o.(*widget.Label).SetText("")
+			cell.SetText("")
 			return
 		}
 		if id.Row == -1 {
@@ -111,14 +212,14 @@ func NewResultTable() *ResultTable {
 				if colInfo.Type != "" {
 					text += " (" + colInfo.Type + ")"
 				}
-				o.(*widget.Label).SetText(text)
+				cell.SetText(text)
 			}
 		} else if id.Col == -1 {
 			labelText := fmt.Sprintf("%d", id.Row+1)
 			if rt.searchText != "" && rt.filteredRows != nil && id.Row >= 0 && id.Row < len(rt.filteredRows) {
 				labelText = fmt.Sprintf("%d", rt.filteredRows[id.Row]+1)
 			}
-			o.(*widget.Label).SetText(labelText)
+			cell.SetText(labelText)
 		}
 	}
 
@@ -323,9 +424,6 @@ func (rt *ResultTable) OnCellEdit(fn func(col, row int)) {
 		}
 		rt.lastCol = originalCol
 		rt.lastRow = actualRow
-		if rt.onCellEdit != nil {
-			rt.onCellEdit(originalCol, actualRow)
-		}
 	}
 }
 
@@ -390,27 +488,103 @@ func (rt *ResultTable) setColumnWidths(result *clickhouse.QueryResult) {
 	if sampleSize > 200 {
 		sampleSize = 200
 	}
+	if rt.widths == nil {
+		rt.widths = make(map[string]float64)
+	}
 
 	for visibleIdx, originalCol := range rt.visibleColList {
-		col := result.Columns[originalCol]
-		maxLen := float32(len(col.Name))
-		for ri := 0; ri < sampleSize; ri++ {
-			if ri < len(result.Rows) && originalCol < len(result.Rows[ri]) {
-				cellStr := cellToString(result.Rows[ri][originalCol])
-				if float32(len(cellStr)) > maxLen {
-					maxLen = float32(len(cellStr))
-				}
-			}
+		name := result.Columns[originalCol].Name
+		width := rt.measureColumnWidth(result, originalCol, sampleSize)
+		if saved, ok := rt.savedColWidths[name]; ok && saved > 0 {
+			width = float32(saved)
 		}
-		width := maxLen * 8.0
-		if width < 80 {
-			width = 80
-		}
-		if width > 420 {
-			width = 420
-		}
+		rt.widths[name] = float64(width)
 		rt.table.SetColumnWidth(visibleIdx, width)
 	}
+}
+
+// SetSavedColumnWidths 注入从 settings.json 恢复的列宽缓存（列名 → 宽度）。
+func (rt *ResultTable) SetSavedColumnWidths(widths map[string]float64) {
+	rt.savedColWidths = widths
+}
+
+// ColumnWidths 返回当前结果各列的实际宽度（列名 → 宽度），供退出时持久化。
+func (rt *ResultTable) ColumnWidths() map[string]float64 {
+	if rt.result == nil || len(rt.widths) == 0 {
+		return nil
+	}
+	out := make(map[string]float64, len(rt.visibleColList))
+	for _, originalCol := range rt.visibleColList {
+		if originalCol < 0 || originalCol >= len(rt.result.Columns) {
+			continue
+		}
+		name := rt.result.Columns[originalCol].Name
+		if w, ok := rt.widths[name]; ok && w > 0 {
+			out[name] = w
+		}
+	}
+	return out
+}
+
+func (rt *ResultTable) columnDisplayName(originalCol int) string {
+	if rt.result == nil || originalCol < 0 || originalCol >= len(rt.result.Columns) {
+		return ""
+	}
+	col := rt.result.Columns[originalCol]
+	text := col.Name
+	if rt.keyCols[originalCol] {
+		text = "🔑 " + text
+	}
+	if col.Type != "" {
+		text += " (" + col.Type + ")"
+	}
+	return text
+}
+
+func (rt *ResultTable) measureColumnWidth(result *clickhouse.QueryResult, originalCol int, sampleSize int) float32 {
+	textSize := theme.TextSize()
+	maxWidth := fyne.MeasureText(rt.columnDisplayName(originalCol), textSize, fyne.TextStyle{Bold: true}).Width
+	for ri := 0; ri < sampleSize; ri++ {
+		if ri < len(result.Rows) && originalCol < len(result.Rows[ri]) {
+			cellStr := cellToString(result.Rows[ri][originalCol])
+			if w := fyne.MeasureText(cellStr, textSize, fyne.TextStyle{}).Width; w > maxWidth {
+				maxWidth = w
+			}
+		}
+	}
+	width := maxWidth + 24
+	if width < 80 {
+		width = 80
+	}
+	if width > 600 {
+		width = 600
+	}
+	return width
+}
+
+func (rt *ResultTable) autoFitColumn(visibleIdx int) {
+	if rt.result == nil || visibleIdx < 0 || visibleIdx >= len(rt.visibleColList) {
+		return
+	}
+	originalCol := rt.visibleColList[visibleIdx]
+	if originalCol < 0 || originalCol >= len(rt.result.Columns) {
+		return
+	}
+	sampleSize := len(rt.result.Rows)
+	if sampleSize > 200 {
+		sampleSize = 200
+	}
+	width := rt.measureColumnWidth(rt.result, originalCol, sampleSize)
+	rt.table.SetColumnWidth(visibleIdx, width)
+	if rt.savedColWidths == nil {
+		rt.savedColWidths = make(map[string]float64)
+	}
+	rt.savedColWidths[rt.result.Columns[originalCol].Name] = float64(width)
+	if rt.widths == nil {
+		rt.widths = make(map[string]float64)
+	}
+	rt.widths[rt.result.Columns[originalCol].Name] = float64(width)
+	rt.table.Refresh()
 }
 
 func cellToString(v interface{}) string {

@@ -137,7 +137,7 @@ internal/config → JSON 文件读写 (零 GUI)
 | 5.4 | 重写 CODE_INDEX.md + API.md（清除 Wails 引用） | ✅ |
 | 5.5 | 最终回归（go build/vet/test 全绿 + exe 启动验证） | ✅ |
 
-## 5. 进度统计（2026-12-08 复核修订）
+## 5. 进度统计（2026-12-10 复核修订）
 
 > **历史修订**：原表曾标称 34/34 = 100% 完成。2026-12-06 与 `main` 分支旧版 `docs/FEATURES.md`
 > 逐项对照后确认该结论严重乐观（当时仅约 60% 对等）。2026-12-06 ~ 12-07 已补齐 24 项主体功能，
@@ -146,12 +146,12 @@ internal/config → JSON 文件读写 (零 GUI)
 | 阶段 | 原标称 | 当前结论 |
 |---|---|---|
 | Phase 0 骨架搭建 | 7/7 ✅ | 完成 |
-| Phase 1 核心编辑体验 | 6/6 ✅ | 完成（语法高亮为双层叠加架构） |
+| Phase 1 核心编辑体验 | 6/6 ✅ | 完成（双层 RichText 着色，2026-12-10 修复像素级对齐） |
 | Phase 2 连接管理 + 树 | 6/6 ✅ | 完成；协议 / TLS / 压缩编辑入口已补齐（§7 缺陷已修复） |
 | Phase 3 结果集体验 | 6/6 ✅ | 主体完成（排序 / 过滤 / 隐藏列 / 单列搜索 / 复制列值 / 手动刷新已补齐） |
 | Phase 4 面板与侧边栏 | 4/4 ✅ | 完成（收藏搜索 / 重命名 / 删除已补齐） |
 | Phase 5 收尾打包 | 5/5 ✅ | 完成（建表向导 / i18n 多语言包 / EXPLAIN 多模式已纳入） |
-| **功能对等度** | **100%** | **主体 + 9 项细粒度增强均已完成（2026-12-08）** |
+| **功能对等度** | **100%** | **主体 + 9 项细粒度增强均已完成（2026-12-08）；12-09 补齐 3 处体验降级，12-10 修复编辑器对齐并增强标签栏** |
 
 ### 2026-12-06 补齐记录
 
@@ -202,7 +202,7 @@ internal/config → JSON 文件读写 (零 GUI)
 | 4 | 复制全部列名 / 单列名 | P9-1 | ✅ 结果右键菜单 |
 | 5 | 空结果集空态提示 | P9-1 | ✅ `notifications.go` |
 | 6 | 定时刷新倒计时显示 + 间隔持久化 | P9-1 | ✅ `settings.json` + 倒计时标签 |
-| 7 | 单击表预览 `LIMIT 10` | 基线 | ✅ 延迟 220ms，双击取消 |
+| 7 | 单击表预览 | 基线 | ✅ 延迟 220ms，双击取消；12-10 起改为新标签打开 `LIMIT 100`（见 §6.4） |
 | 8 | 集群节点生成 `remote()` 查询 | 基线 | ✅ `cluster()` / `remote()` 双菜单 |
 | 9 | 操作成功短暂提示（复制 / 导出等） | P8-2 | ✅ 1.5s toast |
 | 10 | 配置导入报告（分组 / 连接数） | P8-2 | ✅ 覆盖 / 合并 + 报告弹窗 |
@@ -225,6 +225,28 @@ internal/config → JSON 文件读写 (零 GUI)
 **关键字提示核查结论**：当前补全系统已完整支持 ClickHouse 关键字 / 函数 / 类型候选（`sqlKeywordList` / `sqlFuncList` / `sqlTypeList`），
 上下文感知（FROM/JOIN 后补库表、点号后补列、注释/字符串内不触发）、函数自动带左括号、库表候选 2 分钟缓存均已在位，无需迁移。
 旧版「右侧显示返回类型或所属库」在当前实现中简化为候选类型标签（字段 / 表 / 关键字 / 函数 / 类型），属可接受的范围收窄。
+
+### 6.4 编辑器对齐修复与标签栏增强（2026-12-10）
+
+用户实机截图反馈 SQL 编辑器「窗口没对齐 / 光标与文字不同行 / 左右不对齐」。定位为双层编辑器着色层使用了 `widget.TextGrid`：
+
+| 问题 | 根因 | 修复 |
+|---|---|---|
+| 垂直方向 / 首字符错位 | 旧 `sqlCodeLayout` 给着色层加了 `border*2` 的 top/bottom 偏移，文字起点与 Entry 内部 `(8,8)` 不一致 | 移除 `sqlCodeLayout`，着色层与 Entry 叠放共享相同内边距 |
+| 水平方向累积错位 | `TextGrid` 把等宽字宽取整（真实 `8.421875px` → `8px`），每字符累积约 0.42px，越靠后偏移越大 | 着色层改用与 Entry 内部同款 `widget.RichText` 段布局，共用真实字宽；`refreshView` 按 token 生成 `TextSegment`，`transparentHighlightTheme` 提供高亮色 |
+
+同时落地几处标签栏与编辑器增强：
+
+- **自绘标签栏**：新增 `tab_bar.go`（`CustomTabBar` + `tabBarButton`）替代 `container.AppTabs`；支持选中 / 悬停配色、悬停关闭按钮、18 rune 标题截断、右键菜单（重命名 / 关闭 / 关闭其他 / 关闭左侧 / 关闭右侧）；布局顺序调整为 toolbar → tabBar → 主区
+- **标签自动标题**：`NewQueryTab` 空 SQL 用「未命名 N」编号；`editor.OnContentChanged` → `syncActiveTabTitle` 取首行非空 SQL 更新标题，手动命名后不再覆盖
+- **保存 SQL 文件**：`Ctrl+S` / 文件菜单 / 工具栏「保存 SQL 到文件」，另存为 `.sql`；`sanitizeFilename` 过滤非法字符
+- **重命名快捷键**：`F2`
+- **表查询在新标签打开**：单击预览与双击表 / 视图改为 `openTableInNewTab`，在新标签执行 `LIMIT 100`，不再覆盖当前编辑内容（原单击为 `LIMIT 10` 覆盖当前编辑器）
+- **i18n**：`langStrings` 增补 `SaveSQL` 字段与「保存 SQL 到文件 / 保存成功 / 另存为」等词条
+
+**多光标底色高亮（已补回）**：RichText 方案一度移除旧 `TextGrid` 的 `CustomTextGridStyle{BGColor}` 标记，导致额外光标无可见底色。现已用 Fyne `RichTextStyleCodeInline` 段恢复——该段会绘制紧贴文字的背景矩形且宽度与普通段一致（不改变对齐）；`applyHighlight` 把额外光标所在 rune 单独切段，`transparentHighlightTheme` 的 `ColorNameInputBackground` 返回半透明蓝 `multiCursorHighlightBG`（普通段不绘制背景、Entry 层用独立透明主题，均不受影响）；插入/删除后补一次 `refreshView()` 确保高亮跟随光标位置。
+
+**回归测试**：新增 `editor_align_probe_test.go`（文字起点 + 真实字宽）、`multiline_align_probe_test.go`（多行长 SQL 对齐）、`multicursor_highlight_test.go`（多光标段背景 / 无光标时无背景 / 底色 / 加高亮后仍对齐），并改写 `sql_editor_test.go` 为 RichText 段断言；`go build` / `go vet` / `go test ./...` 全绿。
 
 ## 7. 回归缺陷（已修复）
 

@@ -80,7 +80,7 @@ func (re *ResultExporter) exportColumns(cols []string, rows [][]interface{}) {
 		}
 		format := formats[idx]
 
-		dialog.ShowFileSave(func(writer fyne.URIWriteCloser, err error) {
+		fd := dialog.NewFileSave(func(writer fyne.URIWriteCloser, err error) {
 			if err != nil {
 				dialog.ShowError(fmt.Errorf(tr("打开文件失败: %w"), err), re.window)
 				return
@@ -95,10 +95,13 @@ func (re *ResultExporter) exportColumns(cols []string, rows [][]interface{}) {
 				dialog.ShowError(fmt.Errorf(tr("导出失败: %w"), err), re.window)
 				return
 			}
+			rememberSaveDir(writer.URI())
 			dialog.ShowInformation(tr("导出成功"),
 				fmt.Sprintf(tr("已导出 %d 行到 %s"), len(rows), writer.URI().Name()),
 				re.window)
 		}, re.window)
+		applySaveDir(fd)
+		fd.Show()
 	})
 	exportBtn.Importance = widget.HighImportance
 

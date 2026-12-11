@@ -308,7 +308,7 @@ func (cd *ConnectionDialog) buildEditDialog(connID string, existing *config.Conn
 		container.NewScroll(form),
 	)
 
-	custom := dialog.NewCustom(title, "", content, cd.window)
+	custom := dialog.NewCustomWithoutButtons(title, content, cd.window)
 	custom.Resize(fyne.NewSize(500, 560))
 	dlg = custom
 	dlg.Show()

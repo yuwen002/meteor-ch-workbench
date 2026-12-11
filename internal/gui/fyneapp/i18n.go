@@ -15,7 +15,8 @@ import (
 
 type langStrings struct {
 	File, Edit, Navigate, Database, Window, Help         string
-	NewConnection, NewTab, Exit, Quit                    string
+	NewConnection, NewTab, SaveSQL, Exit, Quit           string
+	OpenSQL                                              string
 	ToggleComment, FormatSQL, ClearEditor, QuerySettings string
 	RefreshSidebar, TestConn, Explain                    string
 	RenameTab, CloseTab, About                           string
@@ -28,13 +29,15 @@ type langStrings struct {
 	AboutTitle, AboutMsg                                 string
 	SwitchedFmt, Comment, Clear, Format                  string
 	ConnLabel, NewConnShort, NewTabShort, SelectConnHint string
+	HideEditor, ShowEditor                               string
 	PendingFmt, Apply, Discard, FillEditor               string
 	SearchPlaceholder                                    string
 }
 
 var zhStringsDefault = langStrings{
 	File: "文件(F)", Edit: "编辑(E)", Navigate: "导航(N)", Database: "数据库(D)", Window: "窗口(W)", Help: "帮助(H)",
-	NewConnection: "新建连接", NewTab: "新建标签", Exit: "退出", Quit: "退出",
+	NewConnection: "新建连接", NewTab: "新建标签", SaveSQL: "保存 SQL 到文件", Exit: "退出", Quit: "退出",
+	OpenSQL: "打开 SQL 文件",
 	ToggleComment: "切换注释", FormatSQL: "格式化 SQL", ClearEditor: "清空编辑器", QuerySettings: "查询设置（行数上限）",
 	RefreshSidebar: "刷新侧边栏", TestConn: "测试当前连接", Explain: "EXPLAIN 当前 SQL",
 	RenameTab: "重命名当前标签", CloseTab: "关闭当前标签", About: "关于 Meteor CH Workbench",
@@ -49,13 +52,15 @@ var zhStringsDefault = langStrings{
 		"Wails/Vue → 纯 Go + Fyne 重构版\n\n作者：浮笙\n邮箱：yuwen002@163.com",
 	SwitchedFmt: "界面语言已切换为 %s。", Comment: "// 注释", Clear: "🗑 清空", Format: "⟳ 格式化",
 	ConnLabel: "连接:", NewConnShort: "+ 新连接", NewTabShort: "+ 新标签", SelectConnHint: "选择连接...",
+	HideEditor: "▲ 隐藏编辑器", ShowEditor: "▼ 显示编辑器",
 	PendingFmt: "待提交 %d 项修改", Apply: "✔ 应用", Discard: "✕ 撤销", FillEditor: "填入编辑器",
 	SearchPlaceholder: "🔍 搜索结果...",
 }
 
 var enStringsDefault = langStrings{
 	File: "File(F)", Edit: "Edit(E)", Navigate: "Navigate(N)", Database: "Database(D)", Window: "Window(W)", Help: "Help(H)",
-	NewConnection: "New connection", NewTab: "New tab", Exit: "Exit", Quit: "Exit",
+	NewConnection: "New connection", NewTab: "New tab", SaveSQL: "Save SQL to file", Exit: "Exit", Quit: "Exit",
+	OpenSQL: "Open SQL file",
 	ToggleComment: "Toggle comment", FormatSQL: "Format SQL", ClearEditor: "Clear editor", QuerySettings: "Query settings (row limit)",
 	RefreshSidebar: "Refresh sidebar", TestConn: "Test current connection", Explain: "EXPLAIN current SQL",
 	RenameTab: "Rename current tab", CloseTab: "Close current tab", About: "About Meteor CH Workbench",
@@ -70,6 +75,7 @@ var enStringsDefault = langStrings{
 		"Rewritten from Wails/Vue to pure Go + Fyne\n\nAuthor: Fusheng\nEmail: yuwen002@163.com",
 	SwitchedFmt: "Interface language switched to %s.", Comment: "// Comment", Clear: "🗑 Clear", Format: "⟳ Format",
 	ConnLabel: "Connection:", NewConnShort: "+ New conn", NewTabShort: "+ New tab", SelectConnHint: "Select connection...",
+	HideEditor: "▲ Hide editor", ShowEditor: "▼ Show editor",
 	PendingFmt: "%d pending edits", Apply: "✔ Apply", Discard: "✕ Discard", FillEditor: "Fill editor",
 	SearchPlaceholder: "🔍 Search results...",
 }
@@ -254,6 +260,10 @@ var zhToEn = map[string]string{
 	"为当前 SQL 起个名字": "Name this SQL", "主机": "Host",
 	"从 SELECT 投影中删除列 %q 并重新执行？": "Remove column %q from SELECT projection and re-run?",
 	"传输压缩": "Transfer compression", "侧边栏已刷新": "Sidebar refreshed", "保存": "Save",
+	"保存 SQL 到文件": "Save SQL to file", "保存成功": "Saved successfully", "保存失败: %v": "Failed to save: %v",
+	"打开 SQL 文件": "Open SQL file", "读取文件失败: %v": "Failed to read file: %v",
+	"已打开: %s": "Opened: %s",
+	"另存为": "Save as", "SQL 文件 (*.sql)": "SQL file (*.sql)",
 	"修改 %s": "Edit %s", "值": "Value", "值类型": "Value type", "停止": "Stop",
 	"共 %d 行": "%d rows total", "共 %d 行（搜索匹配 %d 行）": "%d rows total (%d matched)",
 	"关闭": "Close", "分组不存在: %s": "Group not found: %s", "分组名称": "Group name",
@@ -343,6 +353,7 @@ var zhToEn = map[string]string{
 	"连接名称": "Connection name", "连接失败: %w": "Connection failed: %w",
 	"连接成功！\n连接: %s": "Connected!\nConnection: %s", "连接测试通过": "Connection test passed",
 	"退出": "Exit", "选择连接...": "Select connection...", "部分失败": "Partial failure",
+	"▲ 隐藏编辑器": "▲ Hide editor", "▼ 显示编辑器": "▼ Show editor",
 	"配置": "Config", "配置已导入，请刷新连接列表": "Config imported, refresh connection list",
 	"重命名": "Rename", "重命名当前标签": "Rename current tab", "重命名收藏": "Rename favorite",
 	"重命名标签": "Rename tab", "重连": "Reconnect", "错误原文": "Error details",

@@ -20,7 +20,7 @@ const sqlEditorMaxTokens = 30000
 type sqlEditor struct {
 	*widget.Entry
 
-	view       *widget.TextGrid
+	view       *widget.RichText  // 着色层：与 Entry 内部同款 RichText，段间用真实字宽，避免 TextGrid 取整导致的累积错位
 	scroll     *container.Scroll // 外层统一滚动容器（Entry 与着色层共享）
 	codeTheme  *container.ThemeOverride
 	inputTheme *container.ThemeOverride
@@ -35,6 +35,10 @@ type sqlEditor struct {
 	popup     *widget.PopUp
 	popupList *widget.List
 	items     []completionItem
+
+	OnContentChanged func(text string) // 外部钩子：文本变化时调用（用于同步标签标题等）
+
+	suppressContentHook bool
 
 	// 多光标模拟：Fyne Entry 不支持原生多光标，这里保存额外光标的 rune 偏移，
 	// 输入字符时在所有光标位置同步插入。Ctrl+D 添加，Esc 取消。
@@ -51,13 +55,17 @@ func newSQLEditor() *sqlEditor {
 	e.Entry.Scroll = fyne.ScrollNone
 	e.Entry.TextStyle = fyne.TextStyle{Monospace: true}
 	e.Entry.SetPlaceHolder("")
-	e.Entry.OnChanged = func(_ string) {
+	e.Entry.OnChanged = func(text string) {
 		e.refreshView()
 		e.fixEntryTheme()
+		if e.OnContentChanged != nil && !e.suppressContentHook {
+			e.OnContentChanged(text)
+		}
 	}
-	e.view = widget.NewTextGrid()
+	e.view = widget.NewRichText()
 	e.view.Scroll = fyne.ScrollNone
-	e.refreshView()
+	e.view.Wrapping = fyne.TextWrapOff
+	// 首次着色延迟到 EditorObject 包裹主题之后，避免用全局主题解析自定义色名。
 	return e
 }
 
@@ -65,18 +73,17 @@ func (e *sqlEditor) EditorObject() fyne.CanvasObject {
 	base := e.baseTheme()
 	e.entryTheme = transparentEntryTheme{Theme: base}
 
-	_ = e.Entry.MinSize()
-	_ = e.view.MinSize()
-
-	border := base.Size(theme.SizeNameInputBorder)
+	// 着色层与 Entry 都用 RichText 渲染，二者自带相同的 innerPadding（约 8px），
+	// 段间也走同一套真实字宽算法，因此不再额外加偏移即可像素级重合。
+	// 这从根源消除了旧 TextGrid 把字宽取整（8.42→8）导致的水平累积错位。
 	e.codeTheme = container.NewThemeOverride(
-		container.New(&sqlCodeLayout{
-			topOffset:    border * 2,
-			bottomOffset: border * 2,
-		}, e.view),
-		transparentTextGridTheme{Theme: base},
+		e.view,
+		transparentHighlightTheme{Theme: base},
 	)
 	e.inputTheme = container.NewThemeOverride(e.Entry, e.entryTheme)
+
+	// 主题包裹完成后再做首次着色，确保自定义色名由透明主题解析。
+	e.refreshView()
 
 	content := container.NewStack(e.codeTheme, e.inputTheme)
 	e.scroll = container.NewScroll(content)
@@ -220,6 +227,7 @@ func (e *sqlEditor) insertAtAllCursors(r rune) {
 	e.Entry.SetText(out.String())
 	e.SetCursorOffset(newMain)
 	e.extraCursors = newExtra
+	e.refreshView() // 位置已更新，重绘多光标高亮（SetText 触发的刷新用的是旧位置）
 }
 
 // deleteAtAllCursors 在所有光标位置同步退格删除。
@@ -260,6 +268,7 @@ func (e *sqlEditor) deleteAtAllCursors() {
 	e.Entry.SetText(out.String())
 	e.SetCursorOffset(newMain)
 	e.extraCursors = newExtra
+	e.refreshView() // 位置已更新，重绘多光标高亮（SetText 触发的刷新用的是旧位置）
 }
 
 func (e *sqlEditor) themeFixerLoop() {
@@ -283,38 +292,15 @@ func (e *sqlEditor) fixEntryTheme() {
 	if fg.(color.NRGBA).A != 0 {
 		e.inputTheme.Refresh()
 	}
+	// 着色层的自定义色名段同样可能被主题系统重置为默认前景色，定期刷新恢复语法高亮。
+	if e.codeTheme != nil {
+		e.codeTheme.Refresh()
+	}
 }
 
 func (e *sqlEditor) Stop() {
 	if e.stopFixer != nil {
 		close(e.stopFixer)
-	}
-}
-
-type sqlCodeLayout struct {
-	topOffset    float32
-	bottomOffset float32
-	leftInset    float32
-	rightInset   float32
-}
-
-func (l *sqlCodeLayout) MinSize(objects []fyne.CanvasObject) fyne.Size {
-	min := fyne.NewSize(0, 0)
-	for _, o := range objects {
-		m := o.MinSize()
-		min.Width = fyne.Max(min.Width, m.Width)
-		min.Height = fyne.Max(min.Height, m.Height)
-	}
-	return min.Add(fyne.NewSize(l.leftInset+l.rightInset, l.topOffset+l.bottomOffset))
-}
-
-func (l *sqlCodeLayout) Layout(objects []fyne.CanvasObject, size fyne.Size) {
-	for _, o := range objects {
-		o.Move(fyne.NewPos(l.leftInset, l.topOffset))
-		o.Resize(fyne.NewSize(
-			size.Width-l.leftInset-l.rightInset,
-			size.Height-l.topOffset-l.bottomOffset,
-		))
 	}
 }
 
@@ -338,7 +324,9 @@ func (e *sqlEditor) Refresh() {
 }
 
 func (e *sqlEditor) SetText(text string) {
+	e.suppressContentHook = true
 	e.Entry.SetText(text)
+	e.suppressContentHook = false
 	e.refreshView()
 }
 
@@ -362,15 +350,26 @@ func (e *sqlEditor) SelectedSQL() string {
 
 func (e *sqlEditor) refreshView() {
 	text := e.Entry.Text
-	e.view.SetText(text)
-	if !e.highlight {
+	if !e.highlight || text == "" {
+		e.view.Segments = []widget.RichTextSegment{
+			&widget.TextSegment{Text: text, Style: sqlPlainSegmentStyle()},
+		}
+		e.view.Refresh()
 		return
 	}
 	if strings.Count(text, "\n")+1 > sqlEditorMaxLines {
+		e.view.Segments = []widget.RichTextSegment{
+			&widget.TextSegment{Text: text, Style: sqlPlainSegmentStyle()},
+		}
+		e.view.Refresh()
 		return
 	}
 	toks := tokenizeSQL(text)
 	if len(toks) > sqlEditorMaxTokens {
+		e.view.Segments = []widget.RichTextSegment{
+			&widget.TextSegment{Text: text, Style: sqlPlainSegmentStyle()},
+		}
+		e.view.Refresh()
 		return
 	}
 	e.applyHighlight(toks)
@@ -391,66 +390,104 @@ func (e *sqlEditor) getEntryRichText() *widget.RichText {
 	return nil
 }
 
+// applyHighlight 按 token 把文本切成 RichText 段，每段套用对应颜色。
+// 段间由 RichText 用真实字宽推进，与 Entry 内部布局一致，光标不再累积错位。
+// 额外光标所在字符单独切成 inline-code 段，借其背景矩形显示高亮底色。
 func (e *sqlEditor) applyHighlight(toks []sqlToken) {
-	rowStarts := make([]int, 0, 64)
-	rowStarts = append(rowStarts, 0)
-	chars := []rune(e.view.Text())
-	for i, c := range chars {
-		if c == '\n' {
-			rowStarts = append(rowStarts, i+1)
-		}
+	text := []rune(e.Entry.Text)
+	n := len(text)
+
+	// 逐 rune 记录语法着色样式与普通样式；token 已覆盖全部字符（含空白走 sqlTokPlain）。
+	plainStyle := sqlPlainSegmentStyle()
+	styles := make([]widget.RichTextStyle, n)
+	for i := range styles {
+		styles[i] = plainStyle
 	}
 	for _, tok := range toks {
-		style := sqlGridStyle(tok.Kind)
-		if style == nil {
+		if tok.start < 0 || tok.start > n {
 			continue
 		}
-		start := tok.start
 		stop := tok.end
-		if start >= len(chars) {
-			break
+		if stop > n {
+			stop = n
 		}
-		if stop > len(chars) {
-			stop = len(chars)
+		style := sqlTokenSegmentStyle(tok.Kind)
+		for i := tok.start; i < stop; i++ {
+			styles[i] = style
 		}
+	}
+
+	// 额外光标位置集合。
+	cursorAt := make(map[int]bool, len(e.extraCursors))
+	for _, p := range e.extraCursors {
+		if p >= 0 && p < n {
+			cursorAt[p] = true
+		}
+	}
+
+	// 按「样式 + 是否多光标」合并连续 rune 成段，减少段数并保持文本完整。
+	segments := make([]widget.RichTextSegment, 0, len(toks)*2+len(e.extraCursors)+1)
+	appendSeg := func(start, stop int, marked bool) {
 		if stop <= start {
-			continue
+			return
 		}
-		startRow := rowOf(rowStarts, start)
-		endRow := rowOf(rowStarts, stop-1)
-		startCol := start - rowStarts[startRow]
-		endCol := (stop - 1) - rowStarts[endRow]
-		if startRow == endRow && startCol > endCol {
-			continue
+		style := styles[start]
+		if marked {
+			style = sqlCursorSegmentStyle(style)
 		}
-		e.view.SetStyleRange(startRow, startCol, endRow, endCol, style)
+		segments = append(segments, &widget.TextSegment{
+			Text:  string(text[start:stop]),
+			Style: style,
+		})
 	}
-	// 额外光标位置用高亮底色标记，让多光标可见
-	if len(e.extraCursors) > 0 {
-		markStyle := &widget.CustomTextGridStyle{BGColor: color.NRGBA{R: 70, G: 150, B: 255, A: 150}}
-		for _, pos := range e.extraCursors {
-			if pos < 0 || pos >= len(chars) {
-				continue
-			}
-			r := rowOf(rowStarts, pos)
-			c := pos - rowStarts[r]
-			e.view.SetStyle(r, c, markStyle)
+	start := 0
+	marked := cursorAt[0]
+	for i := 1; i <= n; i++ {
+		nextMarked := i < n && cursorAt[i]
+		if i == n || nextMarked != marked || (i < n && styles[i] != styles[start]) {
+			appendSeg(start, i, marked)
+			start = i
+			marked = nextMarked
 		}
 	}
+	if n == 0 {
+		appendSeg(0, 0, false)
+	}
+	if len(segments) == 0 {
+		segments = append(segments, &widget.TextSegment{
+			Text:  string(text),
+			Style: plainStyle,
+		})
+	}
+	e.view.Segments = segments
 	e.view.Refresh()
 }
 
-func rowOf(rowStarts []int, pos int) int {
-	lo, hi := 0, len(rowStarts)-1
-	for lo < hi {
-		mid := (lo + hi + 1) / 2
-		if rowStarts[mid] <= pos {
-			lo = mid
-		} else {
-			hi = mid - 1
-		}
+func sqlPlainSegmentStyle() widget.RichTextStyle {
+	style := widget.RichTextStyleInline
+	style.TextStyle = fyne.TextStyle{Monospace: true}
+	style.ColorName = "" // 使用默认前景色
+	return style
+}
+
+func sqlTokenSegmentStyle(kind sqlTokenKind) widget.RichTextStyle {
+	style := sqlPlainSegmentStyle()
+	if name := sqlKindColorName(kind); name != "" {
+		style.ColorName = name
 	}
-	return lo
+	return style
+}
+
+// sqlCursorSegmentStyle 基于 Fyne inline-code 段（会绘制紧贴文字的背景矩形），
+// 保留原语法着色与等宽字体；底色由 transparentHighlightTheme 的
+// ColorNameInputBackground 提供（多光标半透明蓝）。codeInline 是 Fyne 私有字段，
+// 直接复制导出的 RichTextStyleCodeInline 变量即可带上该标记。
+func sqlCursorSegmentStyle(base widget.RichTextStyle) widget.RichTextStyle {
+	style := widget.RichTextStyleCodeInline // 携带 codeInline=true
+	style.ColorName = base.ColorName
+	style.TextStyle = fyne.TextStyle{Monospace: true}
+	style.SizeName = base.SizeName
+	return style
 }
 
 func (e *sqlEditor) FocusGained() {

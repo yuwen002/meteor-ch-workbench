@@ -23,22 +23,31 @@ type QueryTab struct {
 	CursorOffset int
 }
 
-var tabIDCounter int
+var (
+	tabIDCounter    int
+	untitledCounter int
+)
 
-func NewQueryTab(sql string) *QueryTab {
+func NewQueryTab(sql string, customTitle string) *QueryTab {
 	tabIDCounter++
 	id := fmt.Sprintf("tab-%d", tabIDCounter)
-	title := tr("未命名")
-	for _, line := range splitLines(sql) {
-		line = trimSpace(line)
-		if line != "" && !hasPrefix(line, "--") && !hasPrefix(line, "#") {
-			if len(line) > 40 {
-				title = line[:40] + "..."
-			} else {
-				title = line
+	title := customTitle
+	if title == "" {
+		for _, line := range splitLines(sql) {
+			line = trimSpace(line)
+			if line != "" && !hasPrefix(line, "--") && !hasPrefix(line, "#") {
+				if len(line) > 40 {
+					title = line[:40] + "..."
+				} else {
+					title = line
+				}
+				break
 			}
-			break
 		}
+	}
+	if title == "" {
+		untitledCounter++
+		title = fmt.Sprintf("%s %d", tr("未命名"), untitledCounter)
 	}
 	return &QueryTab{
 		ID:    id,
@@ -109,7 +118,7 @@ func tabsFromConfig(tf config.TabsFile) ([]*QueryTab, int) {
 		}
 	}
 	if len(tabs) == 0 {
-		tabs = append(tabs, NewQueryTab(""))
+		tabs = append(tabs, NewQueryTab("", ""))
 	}
 	return tabs, activeIdx
 }

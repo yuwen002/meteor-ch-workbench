@@ -1,9 +1,10 @@
 package fyneapp
 
 import (
-	"fyne.io/fyne/v2/dialog"
 	"regexp"
 	"strings"
+
+	"fyne.io/fyne/v2/dialog"
 )
 
 func (mw *MainWindow) connSelectNames() []string {
@@ -30,6 +31,54 @@ func (mw *MainWindow) onSelectConnByName(name string) {
 			return
 		}
 	}
+}
+
+func (mw *MainWindow) connNameByID(connID string) string {
+	for _, c := range mw.connections {
+		if c.ID == connID {
+			if c.Name != "" {
+				return c.Name
+			}
+			return c.Host
+		}
+	}
+	return ""
+}
+
+func (mw *MainWindow) syncConnSelect() {
+	if mw.connSelect == nil {
+		return
+	}
+	name := mw.connNameByID(mw.activeConnID)
+	if mw.connSelect.Selected != name {
+		mw.connSelect.Selected = name
+		mw.connSelect.Refresh()
+	}
+}
+
+func (mw *MainWindow) onToggleEditor() {
+	if mw.mainSplit == nil {
+		return
+	}
+	if !mw.editorHidden {
+		mw.editorSplitOff = mw.mainSplit.Offset
+		mw.mainSplit.Offset = 0
+		mw.editorHidden = true
+		if mw.editorToggleBtn != nil {
+			mw.editorToggleBtn.SetText(mw.tr.ShowEditor)
+		}
+	} else {
+		off := mw.editorSplitOff
+		if off <= 0 || off >= 1 {
+			off = 0.55
+		}
+		mw.mainSplit.Offset = off
+		mw.editorHidden = false
+		if mw.editorToggleBtn != nil {
+			mw.editorToggleBtn.SetText(mw.tr.HideEditor)
+		}
+	}
+	mw.mainSplit.Refresh()
 }
 
 func (mw *MainWindow) onToggleComment() {

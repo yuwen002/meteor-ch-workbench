@@ -2,6 +2,11 @@ package fyneapp
 
 import (
 	"fmt"
+	"image/color"
+	"math"
+	"sync"
+	"time"
+
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
@@ -9,9 +14,6 @@ import (
 	"fyne.io/fyne/v2/widget"
 	"github.com/yuwen002/meteor-ch-workbench/internal/clickhouse"
 	"github.com/yuwen002/meteor-ch-workbench/internal/config"
-	"image/color"
-	"sync"
-	"time"
 )
 
 type runShortcut struct {
@@ -45,8 +47,19 @@ func (s *multiCursorShortcut) ShortcutName() string  { return "meteor.multiCurso
 func (s *multiCursorShortcut) Key() fyne.KeyName     { return fyne.KeyName("d") }
 func (s *multiCursorShortcut) Mod() fyne.KeyModifier { return fyne.KeyModifierControl }
 
+type saveShortcut struct{}
+
+func (s *saveShortcut) ShortcutName() string  { return "meteor.saveSQL" }
+func (s *saveShortcut) Key() fyne.KeyName     { return fyne.KeyS }
+func (s *saveShortcut) Mod() fyne.KeyModifier { return fyne.KeyModifierControl }
+
+type renameShortcut struct{}
+
+func (s *renameShortcut) ShortcutName() string  { return "meteor.renameTab" }
+func (s *renameShortcut) Key() fyne.KeyName     { return fyne.KeyF2 }
+func (s *renameShortcut) Mod() fyne.KeyModifier { return 0 }
+
 type tabItemData struct {
-	*container.TabItem
 	tab *QueryTab
 }
 
@@ -92,7 +105,7 @@ type MainWindow struct {
 	refreshCountdown     *widget.Label
 	refreshCountdownStop chan struct{}
 
-	appTabs   *container.AppTabs
+	tabBar    *CustomTabBar
 	tabItems  []*tabItemData
 	tabs      []*QueryTab
 	activeIdx int
@@ -100,6 +113,11 @@ type MainWindow struct {
 	connections  []config.Connection
 	folders      []config.Folder
 	activeConnID string
+	connSelect   *widget.Select
+
+	editorHidden  bool
+	editorSplitOff float64
+	editorToggleBtn *widget.Button
 
 	dbCache     map[string]*dbCacheEntry
 	nodeWidgets []*treeNodeWidget
@@ -110,10 +128,16 @@ type MainWindow struct {
 	mainSplit *container.Split
 	root      fyne.CanvasObject
 
-	sidebarLayout *fixedWidthLayout
-	sidebarBox    *fyne.Container
+	sidebarLayout   *fixedWidthLayout
+	sidebarBox      *fyne.Container
+	sidebarSplitter *sidebarSplitter
 
 	layoutStop chan struct{}
+
+	// 布局记忆：用户拖动后覆盖自适应默认值；退出时写回 settings.json。
+	userSidebarWidth float64 // 0 表示未手动调整，走自适应
+	userSplitOffset  float64 // 0 表示未手动调整，走自适应
+	lastAutoSplit    float64 // 上次自适应计算出的分割比，用于识别用户手动拖动
 
 	connDialog     *ConnectionDialog
 	sidePanels     *SidePanels
@@ -205,6 +229,7 @@ func NewMainWindow(w fyne.Window) *MainWindow {
 		connStates: make(map[string]int32),
 	}
 	// 偏好：语言与定时刷新间隔都从 settings.json 恢复
+	var savedColWidths map[string]float64
 	if settings, err := Backend().GetSettings(); err == nil {
 		if settings.Language != "" {
 			mw.lang = normalizeLanguage(settings.Language)
@@ -212,6 +237,9 @@ func NewMainWindow(w fyne.Window) *MainWindow {
 			mw.lang = detectLanguage()
 		}
 		mw.refreshIntervalSec = settings.RefreshInterval
+		mw.userSidebarWidth = settings.SidebarWidth
+		mw.userSplitOffset = settings.SplitOffset
+		savedColWidths = settings.ResultColWidth
 	} else {
 		mw.lang = detectLanguage()
 	}
@@ -223,6 +251,9 @@ func NewMainWindow(w fyne.Window) *MainWindow {
 	mw.connDialog = NewConnectionDialog(w, mw.refreshSidebar)
 	mw.loadTabs()
 	mw.buildUI()
+	if mw.resultTable != nil {
+		mw.resultTable.SetSavedColumnWidths(savedColWidths)
+	}
 	mw.refreshSidebar()
 	mw.restoreActiveTab()
 	mw.registerShortcuts()
@@ -278,11 +309,18 @@ func (mw *MainWindow) registerShortcuts() {
 		mw.editor.AddCursorHere()
 		mw.status.SetText(fmt.Sprintf(tr("多光标：%d 个（输入时同步，Esc 取消）"), mw.editor.MultiCursorCount()))
 	})
+	canvas.AddShortcut(&saveShortcut{}, func(_ fyne.Shortcut) {
+		mw.onSaveSQLFile()
+	})
+	canvas.AddShortcut(&renameShortcut{}, func(_ fyne.Shortcut) {
+		mw.onRenameTab()
+	})
 }
 
 func (mw *MainWindow) setupLifecycle() {
 	mw.window.SetCloseIntercept(func() {
 		mw.saveTabs()
+		mw.saveLayout()
 		if mw.layoutStop != nil {
 			close(mw.layoutStop)
 			mw.layoutStop = nil
@@ -380,6 +418,8 @@ func (mw *MainWindow) buildMenu() *fyne.MainMenu {
 		fyne.NewMenu(mw.tr.File,
 			fyne.NewMenuItem(mw.tr.NewConnection, mw.onNewConnection),
 			fyne.NewMenuItem(mw.tr.NewTab, mw.onNewTab),
+			fyne.NewMenuItem(mw.tr.OpenSQL, mw.onOpenSQLFile),
+			fyne.NewMenuItem(mw.tr.SaveSQL, mw.onSaveSQLFile),
 			fyne.NewMenuItemSeparator(),
 			fyne.NewMenuItem(mw.tr.Exit, mw.window.Close),
 		),
@@ -410,7 +450,7 @@ func (mw *MainWindow) buildMenu() *fyne.MainMenu {
 		),
 		fyne.NewMenu(mw.tr.Window,
 			fyne.NewMenuItem(mw.tr.NewTab, mw.onNewTab),
-			fyne.NewMenuItem(mw.tr.RenameTab, mw.onRenameTab),
+			fyne.NewMenuItem(mw.tr.RenameTab+" (F2)", mw.onRenameTab),
 			fyne.NewMenuItem(mw.tr.CloseTab, mw.onCloseTab),
 			fyne.NewMenuItemSeparator(),
 			mw.buildLanguageMenuItem(),
@@ -456,16 +496,20 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 		connSelect.PlaceHolder = mw.tr.SelectConnHint
 		connSelect.Refresh()
 	})
-	if mw.activeConnID != "" {
-		for i, c := range mw.connections {
-			if c.ID == mw.activeConnID && i < len(connNames) {
-				connSelect.Selected = connNames[i]
-				break
-			}
-		}
-	}
+	mw.connSelect = connSelect
+	mw.syncConnSelect()
 
 	connSelectBox := container.NewGridWrap(fyne.NewSize(160, connSelect.MinSize().Height), connSelect)
+
+	mw.editorToggleBtn = widget.NewButton(mw.tr.HideEditor, mw.onToggleEditor)
+	mw.addLocalizer(func() {
+		if mw.editorHidden {
+			mw.editorToggleBtn.SetText(mw.tr.ShowEditor)
+		} else {
+			mw.editorToggleBtn.SetText(mw.tr.HideEditor)
+		}
+	})
+	editorToggle := mw.editorToggleBtn
 
 	toolbar := container.NewVBox(
 		container.NewHBox(
@@ -477,10 +521,12 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 			locBtn(func(t langStrings) string { return t.Comment }, mw.onToggleComment),
 			locBtn(func(t langStrings) string { return t.Clear }, mw.onClearEditor),
 			locBtn(func(t langStrings) string { return t.Format }, mw.onFormatSQL),
+			locBtn(func(t langStrings) string { return t.OpenSQL }, mw.onOpenSQLFile),
+			locBtn(func(t langStrings) string { return t.SaveSQL }, mw.onSaveSQLFile),
+			editorToggle,
 			layout.NewSpacer(),
 			locLabel(func(t langStrings) string { return t.ConnLabel }), connSelectBox,
 			locBtn(func(t langStrings) string { return t.NewConnShort }, mw.onNewConnection),
-			locBtn(func(t langStrings) string { return t.NewTabShort }, mw.onNewTab),
 		),
 	)
 
@@ -711,13 +757,15 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 	mainSplit := container.NewVSplit(editorBox, resultBox)
 	mainSplit.Offset = 0.55
 
-	topArea := container.NewBorder(toolbar, nil, nil, nil, mw.appTabs)
-	center := container.NewBorder(topArea, nil, nil, nil, mainSplit)
+	topInner := container.NewBorder(mw.tabBar, nil, nil, nil, mainSplit)
+	center := container.NewBorder(toolbar, nil, nil, nil, topInner)
 
 	mw.sidePanels = NewSidePanels(mw.window, mw.editor, mw)
 	mw.sidebarLayout = &fixedWidthLayout{width: 220}
 	mw.sidebarBox = container.New(mw.sidebarLayout, mw.sidePanels.Content())
-	split := container.NewBorder(nil, nil, mw.sidebarBox, nil, center)
+	mw.sidebarSplitter = newSidebarSplitter(mw)
+	sideArea := container.NewHBox(mw.sidebarBox, mw.sidebarSplitter)
+	split := container.NewBorder(nil, nil, sideArea, nil, center)
 
 	mw.mainSplit = mainSplit
 	return split
@@ -767,6 +815,9 @@ func (mw *MainWindow) ApplyAdaptiveLayout() {
 	if sidebarWidth > 360 {
 		sidebarWidth = 360
 	}
+	if mw.userSidebarWidth > 0 {
+		sidebarWidth = float32(mw.userSidebarWidth)
+	}
 	if mw.sidebarLayout != nil && mw.sidebarLayout.width != sidebarWidth {
 		mw.sidebarLayout.width = sidebarWidth
 		if mw.sidebarBox != nil {
@@ -786,9 +837,35 @@ func (mw *MainWindow) ApplyAdaptiveLayout() {
 		default:
 			splitOffset = 0.60
 		}
+		// 若当前实际分割比与上次自适应值不同，说明用户手动拖动了分割条，记录下来不再覆盖。
+		if mw.lastAutoSplit > 0 && math.Abs(mw.mainSplit.Offset-mw.lastAutoSplit) > 0.001 {
+			mw.userSplitOffset = mw.mainSplit.Offset
+		}
+		if mw.userSplitOffset > 0 {
+			splitOffset = mw.userSplitOffset
+		}
 		if mw.mainSplit.Offset != splitOffset {
 			mw.mainSplit.Offset = splitOffset
 			mw.mainSplit.Refresh()
 		}
+		mw.lastAutoSplit = mw.mainSplit.Offset
 	}
+}
+
+// saveLayout 把当前布局（侧边栏宽度、分割比、结果表列宽）写回 settings.json。
+func (mw *MainWindow) saveLayout() {
+	settings, err := Backend().GetSettings()
+	if err != nil {
+		return
+	}
+	if mw.sidebarLayout != nil {
+		settings.SidebarWidth = float64(mw.sidebarLayout.width)
+	}
+	if mw.mainSplit != nil {
+		settings.SplitOffset = mw.mainSplit.Offset
+	}
+	if mw.resultTable != nil {
+		settings.ResultColWidth = mw.resultTable.ColumnWidths()
+	}
+	_, _ = Backend().SaveSettings(settings)
 }
