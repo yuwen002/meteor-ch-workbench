@@ -66,3 +66,16 @@ func TestIsEditTableApplyForFormRequiresSameTarget(t *testing.T) {
 		}
 	}
 }
+
+func TestAlterConfirmationSnapshotChangesWithTargetOrStatement(t *testing.T) {
+	base := alterConfirmationSnapshot("analytics", "events", []string{"ALTER TABLE events ADD COLUMN x UInt8"})
+	if base == alterConfirmationSnapshot("other", "events", []string{"ALTER TABLE events ADD COLUMN x UInt8"}) {
+		t.Fatal("confirmation snapshot must include database")
+	}
+	if base == alterConfirmationSnapshot("analytics", "other", []string{"ALTER TABLE events ADD COLUMN x UInt8"}) {
+		t.Fatal("confirmation snapshot must include table")
+	}
+	if base == alterConfirmationSnapshot("analytics", "events", []string{"ALTER TABLE events DROP COLUMN x"}) {
+		t.Fatal("confirmation snapshot must include exact statements")
+	}
+}
