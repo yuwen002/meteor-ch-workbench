@@ -9,6 +9,11 @@ import (
 	queryapp "github.com/yuwen002/meteor-ch-workbench/internal/application/query"
 )
 
+// isEditTableApplyForForm 确保异步执行结果只回写到发起该操作的表单目标。
+func isEditTableApplyForForm(form *editTableFormState, result editTableApplyResult) bool {
+	return form != nil && form.connectionID != "" && form.connectionID == result.connectionID && form.database == result.database && form.table == result.table
+}
+
 // executeAlterStatements 按生成顺序逐条执行；遇到第一条失败立即停止，返回已成功数量和失败语句。
 func executeAlterStatements(ctx context.Context, statements []string, execute func(context.Context, string) error) (int, string, error) {
 	completed := 0
@@ -53,8 +58,8 @@ func (s *workspace) applyEditTableChanges() {
 	if s.editTableForm.applying {
 		return
 	}
-	if f.database != s.selectedDatabase || s.selectedID == "" {
-		f.error = "当前连接或数据库与编辑目标不一致，请重新选择目标表后再应用。"
+	if f.connectionID == "" || f.connectionID != s.selectedID || f.database != s.selectedDatabase {
+		f.error = "当前连接或数据库与编辑目标不一致。请切回打开表结构时使用的连接和数据库，再应用变更。"
 		return
 	}
 	connectionID := s.selectedID
