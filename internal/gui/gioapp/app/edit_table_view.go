@@ -207,9 +207,11 @@ func (s *workspace) layoutEditTableForm(gtx layout.Context) layout.Dimensions {
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 					label := "应用变更"
-					if f.confirmApply {
-						label = "确认应用变更"
-						if f.hasDrops() { label = "确认应用（含 DROP）" }
+					if changes, err := f.changes(); err == nil {
+						if statements, err := buildAlterTableSQL(f.database, f.table, changes); err == nil && f.confirmApply && f.confirmSQL == alterConfirmationSnapshot(f.database, f.table, statements) {
+							label = "确认应用变更"
+							if f.hasDrops() { label = "确认应用（含 DROP）" }
+						}
 					}
 					return s.primaryButton(gtx, &f.apply, label, f.loading || f.applying || !s.connected)
 				}),
