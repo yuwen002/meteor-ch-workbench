@@ -11,7 +11,7 @@ import (
 
 // alterConfirmationSnapshot 将执行目标和完整语句序列绑定为确认快照。
 func alterConfirmationSnapshot(database, table string, statements []string) string {
-	return database + "\\x00" + table + "\\x00" + strings.Join(statements, "\\x00")
+	return database + "\x00" + table + "\x00" + strings.Join(statements, "\x00")
 }
 
 // isEditTableApplyForForm 确保异步执行结果只回写到发起该操作的表单目标。
