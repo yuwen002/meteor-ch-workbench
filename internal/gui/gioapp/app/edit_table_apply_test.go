@@ -48,3 +48,21 @@ func TestExecuteAlterStatementsCompletesInOrder(t *testing.T) {
 		t.Fatalf("unexpected success: completed=%d failed=%q err=%v executed=%#v", completed, failed, err, executed)
 	}
 }
+
+func TestIsEditTableApplyForFormRequiresSameTarget(t *testing.T) {
+	form := &editTableFormState{connectionID: "conn-a", database: "analytics", table: "events"}
+	matching := editTableApplyResult{connectionID: "conn-a", database: "analytics", table: "events"}
+	if !isEditTableApplyForForm(form, matching) {
+		t.Fatal("matching apply result was rejected")
+	}
+	cases := []editTableApplyResult{
+		{connectionID: "conn-b", database: "analytics", table: "events"},
+		{connectionID: "conn-a", database: "other", table: "events"},
+		{connectionID: "conn-a", database: "analytics", table: "other"},
+	}
+	for _, result := range cases {
+		if isEditTableApplyForForm(form, result) {
+			t.Fatalf("stale result was accepted: %#v", result)
+		}
+	}
+}
