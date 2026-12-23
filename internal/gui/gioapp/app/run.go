@@ -466,19 +466,24 @@ func (s *workspace) drainResults() {
 		select {
 		case result := <-s.editTableApplyResults:
 			form := &s.editTableForm
-			form.applying = false
-			if result.err != nil {
-				form.confirmApply = false
-				form.confirmSQL = ""
-				form.error = fmt.Sprintf("应用失败（已成功执行 %d/%d 条）。失败语句：%s；原因：%v。已成功执行的 DDL 不会自动回滚。", result.completed, len(result.statements), result.failedStatement, result.err)
-				s.queryStatus = "表结构变更失败；请根据错误检查已执行语句"
-			} else {
-				form.load(result.database, result.table, result.columns)
-				form.open = true
-				form.error = fmt.Sprintf("已成功应用 %d 条 ALTER 语句，表结构已重新读取。", result.completed)
-				s.queryStatus = "表结构已更新"
-				if s.selectedID == result.connectionID && s.selectedDatabase == result.database {
+			if isEditTableApplyForForm(form, result) {
+				form.applying = false
+				if result.err != nil {
+					form.confirmApply = false
+					form.confirmSQL = ""
+					form.error = fmt.Sprintf("应用失败（已成功执行 %d/%d 条）。失败语句：%s；原因：%v。已成功执行的 DDL 不会自动回滚。", result.completed, len(result.statements), result.failedStatement, result.err)
+				} else {
+					form.load(result.database, result.table, result.columns)
+					form.open = true
+					form.error = fmt.Sprintf("已成功应用 %d 条 ALTER 语句，表结构已重新读取。", result.completed)
+				}
+			}
+			if s.selectedID == result.connectionID && s.selectedDatabase == result.database {
+				if result.err == nil {
+					s.queryStatus = "表结构已更新"
 					s.selectDatabase(result.database)
+				} else {
+					s.queryStatus = "表结构变更失败；请根据错误检查已执行语句"
 				}
 			}
 		case result := <-s.saveResults:
@@ -601,7 +606,7 @@ func (s *workspace) drainResults() {
 				continue
 			}
 			s.explorerSelection.SetSchema(result.columns, result.details)
-			if s.editTableForm.open && s.editTableForm.database == result.database && s.editTableForm.table == result.table && s.editTableForm.loading {
+			if s.editTableForm.open && s.editTableForm.connectionID == result.connectionID && s.editTableForm.database == result.database && s.editTableForm.table == result.table && s.editTableForm.loading {
 				s.editTableForm.load(result.database, result.table, result.columns)
 			}
 			s.status = fmt.Sprintf("%s · %d 个字段", result.table, len(result.columns))
