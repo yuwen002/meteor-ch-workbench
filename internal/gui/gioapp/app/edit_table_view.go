@@ -13,7 +13,8 @@ import (
 
 func (s *workspace) openEditTableForm(database, table string) {
 	f := &s.editTableForm
-	f.open, f.database, f.table = true, database, table
+	if f.applying { return }
+	f.open, f.connectionID, f.database, f.table = true, s.selectedID, database, table
 	f.loading, f.error, f.confirmDrop = true, "", false
 	f.columns, f.added = nil, nil
 	if database == s.selectedDatabase && table == s.selectedTable && len(s.columns) > 0 {
