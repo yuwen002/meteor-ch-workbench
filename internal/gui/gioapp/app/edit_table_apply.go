@@ -9,6 +9,11 @@ import (
 	queryapp "github.com/yuwen002/meteor-ch-workbench/internal/application/query"
 )
 
+// alterConfirmationSnapshot 将执行目标和完整语句序列绑定为确认快照。
+func alterConfirmationSnapshot(database, table string, statements []string) string {
+	return database + "\\x00" + table + "\\x00" + strings.Join(statements, "\\x00")
+}
+
 // isEditTableApplyForForm 确保异步执行结果只回写到发起该操作的表单目标。
 func isEditTableApplyForForm(form *editTableFormState, result editTableApplyResult) bool {
 	return form != nil && form.connectionID != "" && form.connectionID == result.connectionID && form.database == result.database && form.table == result.table
@@ -40,19 +45,22 @@ func (s *workspace) applyEditTableChanges() {
 		f.error = err.Error()
 		return
 	}
-	if f.hasDrops() && !f.confirmApply {
-		f.confirmApply = true
-		f.error = "此操作包含 DROP COLUMN，执行后该列数据将被删除。再次点击“确认应用”后才会执行；每条 ALTER 独立提交，失败时不会自动回滚已成功语句。"
-		return
-	}
 	statements, err := buildAlterTableSQL(f.database, f.table, changes)
 	if err != nil {
+		f.confirmApply = false
+		f.confirmSQL = ""
 		f.error = err.Error()
 		return
 	}
-	if !f.confirmApply {
+	snapshot := alterConfirmationSnapshot(f.database, f.table, statements)
+	if !f.confirmApply || f.confirmSQL != snapshot {
 		f.confirmApply = true
-		f.error = fmt.Sprintf("即将执行 %d 条 ALTER 语句。每条语句独立执行，失败后停止且不回滚此前成功的语句；再次点击确认继续。", len(statements))
+		f.confirmSQL = snapshot
+		if f.hasDrops() {
+			f.error = "此操作包含 DROP COLUMN，执行后该列数据将被删除。再次点击“确认应用”后才会执行；每条 ALTER 独立提交，失败时不会自动回滚已成功语句。"
+		} else {
+			f.error = fmt.Sprintf("即将对 %s.%s 执行 %d 条 ALTER 语句。每条语句独立执行，失败后停止且不回滚此前成功的语句；再次点击确认继续。", f.database, f.table, len(statements))
+		}
 		return
 	}
 	if s.editTableForm.applying {
