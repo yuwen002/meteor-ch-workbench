@@ -26,6 +26,7 @@ type editTableNewColumnInput struct {
 type editTableFormState struct {
 	open bool
 	loading bool
+	connectionID string
 	database, table string
 	columns []editTableColumnInput
 	added []editTableNewColumnInput
