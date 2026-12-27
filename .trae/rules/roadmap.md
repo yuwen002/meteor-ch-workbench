@@ -1107,7 +1107,7 @@ P1–P13 已全部收尾，功能面无缺口。本阶段不追新功能，只�
 - 后台 goroutine 更新 UI 必须走 `fyne.Do(func() { ... })`。
 - 首次 CGO 编译较慢（Fyne 依赖 EGL/OpenGL），后续增量编译正常。
 
-**验收**（Phase 0）：`go build ./...` 通过（等待首次 CGO 编译完成）；主窗口能启动并展示连接树 + 编辑器 + 结果区骨架；新建连接 → 选中 → 输入 SQL → 执行 链路可走通。
+**验收**（Phase 0）：`go build ./...` 通过；主窗口能启动并展示连接树 + 编辑器 + 结果区骨架；新建连接 → 选中 → 输入 SQL → 执行 链路可走通。
 
 ### P15 Phase 1 核心编辑体验
 
@@ -1232,8 +1232,10 @@ P1–P13 已全部收尾，功能面无缺口。本阶段不追新功能，只�
 | P15-F2 | `MainWindow` 退出时 `saveLayout()` 写回三项；启动时恢复为「用户值」，未设置则走窗口尺寸自适应 | ✅ 已完成 |
 | P15-F3 | 上下分割条手动拖动可被识别（`lastAutoSplit` 比对），拖动后不再被自适应覆盖 | ✅ 已完成 |
 | P15-F4 | 结果表列宽按列名缓存：`setColumnWidths` 命中恢复值优先，双击自适应后写回缓存，退出时 `ColumnWidths()` 持久化 | ✅ 已完成 |
+| P15-F5 | 结果表单元格省略号防重叠：自研 `resultCell`（Tappable/DoubleTappable，Fyne 双击命中需实现接口），`MeasureText` 真实测量表头+前 200 行列宽（80~600），双击表头边缘 8px 内自适应 | ✅ 已完成 |
+| P15-F6 | 交互增强：打开 SQL 文件（新标签 + 去 BOM + 记住目录）、编辑器显隐按钮（结果区占满 / 恢复分割比）、标签栏「+ 新标签」入口、连接对话框改 `NewCustomWithoutButtons` 去空白按钮区；i18n 补 OpenSQL / HideEditor / ShowEditor 词条 | ✅ 已完成 |
 
-**回归**：新增 `TestSettingsManager_LayoutRoundTrip` / `TestNormalizeSidebarWidth` / `TestNormalizeSplitOffset`；`go build` / `go vet` / `go test ./...` 全绿。
+**回归**：新增 `TestSettingsManager_LayoutRoundTrip` / `TestNormalizeSidebarWidth` / `TestNormalizeSplitOffset`；`go build` / `go vet` / `go test ./...` 全绿。该批改动已随 commit `ac01c32` 提交并推送。
 
 ---
 
@@ -1251,13 +1253,13 @@ P1–P13 已全部收尾，功能面无缺口。本阶段不追新功能，只�
 每个阶段完成后运行校验：
 
 ```bash
-cd frontend && npx vue-tsc --noEmit
-cd frontend && npm run test
-cd frontend && npm run build
 go build ./...
+go vet ./...
+go test -count=1 ./...
 ```
 
-- 前端改动务必重新构建 `dist`，详见 [project_rules.md](file:///C:/works/go_works/meteor-ch-workbench/.trae/rules/project_rules.md)
+- 项目已无前端目录（Wails + Vue 于 2025-11-27 删除），无需 npm / vue-tsc 步骤
+- 打包用 `go build -ldflags "-H windowsgui -s -w" -o dist/meteor-ch-workbench.exe .`
 - 后端新增 / 修改公开方法 → 同步 `docs/API.md`
 - 用户可见的功能变化 → 同步 `docs/FEATURES.md`
 - 新增文件或改变文件职责 → 同步 `docs/CODE_INDEX.md`

@@ -57,6 +57,10 @@ func (mw *MainWindow) buildUI() {
 
 	mw.status = widget.NewLabel(tr("就绪"))
 	mw.status.Importance = widget.MediumImportance
+	// 状态文字包含完整错误原文，必须截断且不参与最小宽度计算，
+	// 否则错误一长就会把结果区横向撑到窗口外（右上角按钮被挤出屏幕）。
+	mw.status.Truncation = fyne.TextTruncateEllipsis
+	mw.status.Wrapping = fyne.TextWrapOff
 	mw.pageSize = 100
 	mw.pageOffset = 0
 
@@ -367,6 +371,7 @@ func (mw *MainWindow) loadConnectionMeta(connID string) {
 		fyne.Do(func() {
 			mw.status.SetText(fmt.Sprintf(tr("加载数据库失败: %v"), err))
 			mw.refreshConnNode(connID)
+			mw.notifyConnError(connID, err)
 		})
 		return
 	}
@@ -375,6 +380,7 @@ func (mw *MainWindow) loadConnectionMeta(connID string) {
 	// 表/视图/集群元数据改为后台加载，避免阻塞连接状态的反馈。
 	cache.databases = dbs
 	cache.loaded = true
+	mw.resetConnErrorHistory(connID)
 	mw.setConnState(connID, connStateConnected)
 	fyne.Do(func() {
 		mw.refreshConnNode(connID)

@@ -2,6 +2,7 @@ package fyneapp
 
 import (
 	"fmt"
+
 	"fyne.io/fyne/v2/dialog"
 )
 
@@ -16,7 +17,7 @@ func (mw *MainWindow) onTestConn(connID string) {
 	err = Backend().TestConnection(*conn)
 	if err != nil {
 		mw.setConnState(connID, connStateFailed)
-		dialog.ShowError(fmt.Errorf(tr("连接失败: %w"), err), mw.window)
+		mw.notifyConnError(connID, err)
 	} else {
 		mw.setConnState(connID, connStateConnected)
 		dialog.ShowInformation(tr("测试连接"), fmt.Sprintf(tr("连接成功！\n连接: %s"), mw.connName(connID)), mw.window)
@@ -39,6 +40,7 @@ func (mw *MainWindow) connectConn(connID, verb string, forceReload bool) {
 		cache.loaded = false
 		cache.loading = false
 	}
+	mw.resetConnErrorHistory(connID)
 	mw.setConnState(connID, connStateConnecting)
 	mw.refreshConnNode(connID)
 	mw.status.SetText(fmt.Sprintf("%s: %s", tr(verb), mw.connName(connID)))
@@ -56,6 +58,7 @@ func (mw *MainWindow) connectConn(connID, verb string, forceReload bool) {
 func (mw *MainWindow) onDisconnectConn(connID string) {
 	Backend().Disconnect(connID)
 	delete(mw.dbCache, connID)
+	mw.resetConnErrorHistory(connID)
 	mw.setConnState(connID, connStateUnknown)
 	if mw.activeConnID == connID {
 		mw.activeConnID = ""

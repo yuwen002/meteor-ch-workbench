@@ -115,8 +115,8 @@ type MainWindow struct {
 	activeConnID string
 	connSelect   *widget.Select
 
-	editorHidden  bool
-	editorSplitOff float64
+	editorHidden    bool
+	editorSplitOff  float64
 	editorToggleBtn *widget.Button
 
 	dbCache     map[string]*dbCacheEntry
@@ -124,6 +124,10 @@ type MainWindow struct {
 
 	connStates   map[string]int32
 	connStatesMu sync.Mutex
+
+	// connErrShown 记录「当前这一轮」已提醒过的连接错误（connID + 错误原文），
+	// 实现同一轮失败只弹一次；重连/断开/成功后会清空，下次失败重新提醒。
+	connErrShown map[string]bool
 
 	mainSplit *container.Split
 	root      fyne.CanvasObject
@@ -224,9 +228,10 @@ type pendingEdit struct {
 
 func NewMainWindow(w fyne.Window) *MainWindow {
 	mw := &MainWindow{
-		window:     w,
-		dbCache:    make(map[string]*dbCacheEntry),
-		connStates: make(map[string]int32),
+		window:       w,
+		dbCache:      make(map[string]*dbCacheEntry),
+		connStates:   make(map[string]int32),
+		connErrShown: make(map[string]bool),
 	}
 	// 偏好：语言与定时刷新间隔都从 settings.json 恢复
 	var savedColWidths map[string]float64
@@ -672,7 +677,8 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 			layout.NewSpacer(),
 			locLabel(func(t langStrings) string { return t.Search }), searchBox, mw.searchScopeBox, clearSearchBtn,
 			layout.NewSpacer(),
-			mw.status,
+			// 状态文字单独限宽：过长内容在自身内部省略，不能把右侧按钮挤出窗口。
+			container.NewGridWrap(fyne.NewSize(240, mw.status.MinSize().Height), mw.status),
 		),
 		container.NewHBox(
 			paging,

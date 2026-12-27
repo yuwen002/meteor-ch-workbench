@@ -51,25 +51,25 @@ internal/config → JSON 文件读写 (零 GUI)
 | `internal/app/` | 后端门面，原根包 App 迁出 | ✅ 已完成 |
 | `internal/gui/fyneapp/app_state.go` | 单例后端 + Shutdown | ✅ 已完成 |
 | `internal/gui/fyneapp/main_window.go` | 主窗口骨架 | ✅ 已完成 |
-| `internal/gui/fyneapp/` 其他 | 各功能模块，逐阶段补充 | 🚧 进行中 |
+| `internal/gui/fyneapp/` 其他 | 各功能模块（含 12-11 新增 `sidebar_splitter.go`） | ✅ 完成 |
 | `internal/clickhouse/` | 不变 | ✅ 保留 |
-| `internal/config/` | 不变 | ✅ 保留 |
-| `frontend/` | Wails 前端，**不再参与构建** | ⏸ 保留待清理 |
-| `wails.json` | Wails 配置 | 🗑 可删除 |
+| `internal/config/` | 不变（settings.go 12-11 扩展布局字段） | ✅ 保留 |
+| `frontend/` | Wails 前端 | ✅ 已删除（2025-11-27） |
+| `wails.json` | Wails 配置 | ✅ 已删除 |
 | `build/` | Wails 资源 | 🗑 可删除 |
 
 ## 3. Fyne 组件映射
 
 | Wails/Vue 组件 | Fyne 替代 | 备注 |
 |---|---|---|
-| Monaco Editor + Vue 状态 | `widget.Entry` (MultiLine) | 无语法高亮，后续接入 FyneMonaco |
+| Monaco Editor + Vue 状态 | 自研双层 SQL 编辑器：`widget.Entry`（输入）+ `widget.RichText`（着色） | `sql_editor.go` / `sql_highlight.go`，像素级对齐已修复，不引入 Monaco |
 | TanStack Virtual Table | `widget.Table` (v2.8 自带虚拟滚动) | |
 | Ant Design Tree | `widget.Tree` (childUIDs + isBranch + create + update) | v2.8 模板模式 |
 | Teleport Modal | `dialog.FormDialog` / 自定义 `container.NewOverlay` | |
 | Pinia Store | 各 widget struct 的字段 | 无全局状态管理 |
 | Wails `Call.ByName` | 直接方法调用 `fyneapp.Backend().Query(...)` | |
 | `runtime.EventsEmit` | `fyne.Event` channel 或直接回调 | |
-| i18n (Vue i18n) | `fyne/locale` 或自建 map | 待确认 |
+| i18n (Vue i18n) | 自建 `LanguagePack` 注册表 + 全局 `tr()` | ✅ 已落地（多语言包 + 字段/字典 fallback，2026-12-07） |
 
 ## 4. 迁移任务清单
 
@@ -83,7 +83,7 @@ internal/config → JSON 文件读写 (零 GUI)
 | 0.4 | 新建 `fyneapp` 状态 + 后端单例 | `fyneapp/app_state.go` | ✅ |
 | 0.5 | 主窗口骨架（连接树 + SQL 编辑器 + 结果区 + 查询执行） | `fyneapp/main_window.go` | ✅ |
 | 0.6 | 基本查询链路跑通 | 同上 | ✅ |
-| 0.7 | `go build ./...` 通过 | — | 🏃 等待首次 CGO 编译 |
+| 0.7 | `go build ./...` 通过 | — | ✅ |
 
 ### Phase 1 — 核心编辑体验
 
@@ -91,10 +91,10 @@ internal/config → JSON 文件读写 (零 GUI)
 |---|---|---|---|
 | 1.1 | 结果区替换为 `widget.Table` | `fyneapp/result_table.go` | ✅ |
 | 1.2 | 结果表格右键菜单（复制单元格/SQL字面量/整行TSV/INSERT/生成UPDATE） | 同上 | ✅ |
-| 1.3 | 标签页系统（`container.NewAppTabs`） | `fyneapp/main_window.go` | ✅ |
+| 1.3 | 标签页系统（现为自绘 `tab_bar.go` 的 `CustomTabBar`，非 `container.AppTabs`） | `fyneapp/tab_bar.go` / `tab_actions.go` | ✅ |
 | 1.4 | 编辑器快捷键（Ctrl+Enter 执行） | `fyneapp/main_window.go` | ✅ |
 | 1.5 | 查询取消（`context.CancelFunc` + Esc 快捷键） | 同上 | ✅ |
-| 1.6 | SQL 语法高亮（可选接入 FyneMonaco） | TBD | 🟡 低优先级 |
+| 1.6 | SQL 语法高亮（自研双层 RichText 着色层，不接入 FyneMonaco） | `fyneapp/sql_editor.go` / `sql_highlight.go` | ✅ 已落地（2026-12-10 修复像素级对齐） |
 
 ### Phase 2 — 连接管理与数据库浏览
 
@@ -137,7 +137,7 @@ internal/config → JSON 文件读写 (零 GUI)
 | 5.4 | 重写 CODE_INDEX.md + API.md（清除 Wails 引用） | ✅ |
 | 5.5 | 最终回归（go build/vet/test 全绿 + exe 启动验证） | ✅ |
 
-## 5. 进度统计（2026-12-10 复核修订）
+## 5. 进度统计（2026-12-11 复核修订）
 
 > **历史修订**：原表曾标称 34/34 = 100% 完成。2026-12-06 与 `main` 分支旧版 `docs/FEATURES.md`
 > 逐项对照后确认该结论严重乐观（当时仅约 60% 对等）。2026-12-06 ~ 12-07 已补齐 24 项主体功能，
@@ -151,7 +151,7 @@ internal/config → JSON 文件读写 (零 GUI)
 | Phase 3 结果集体验 | 6/6 ✅ | 主体完成（排序 / 过滤 / 隐藏列 / 单列搜索 / 复制列值 / 手动刷新已补齐） |
 | Phase 4 面板与侧边栏 | 4/4 ✅ | 完成（收藏搜索 / 重命名 / 删除已补齐） |
 | Phase 5 收尾打包 | 5/5 ✅ | 完成（建表向导 / i18n 多语言包 / EXPLAIN 多模式已纳入） |
-| **功能对等度** | **100%** | **主体 + 9 项细粒度增强均已完成（2026-12-08）；12-09 补齐 3 处体验降级，12-10 修复编辑器对齐并增强标签栏** |
+| **功能对等度** | **100%** | **主体 + 9 项细粒度增强均已完成（2026-12-08）；12-09 补齐 3 处体验降级，12-10 修复编辑器对齐并增强标签栏，12-11 补齐布局记忆与交互增强，12-27 增加连接失败弹窗（见 §6.6）** |
 
 ### 2026-12-06 补齐记录
 
@@ -247,6 +247,36 @@ internal/config → JSON 文件读写 (零 GUI)
 **多光标底色高亮（已补回）**：RichText 方案一度移除旧 `TextGrid` 的 `CustomTextGridStyle{BGColor}` 标记，导致额外光标无可见底色。现已用 Fyne `RichTextStyleCodeInline` 段恢复——该段会绘制紧贴文字的背景矩形且宽度与普通段一致（不改变对齐）；`applyHighlight` 把额外光标所在 rune 单独切段，`transparentHighlightTheme` 的 `ColorNameInputBackground` 返回半透明蓝 `multiCursorHighlightBG`（普通段不绘制背景、Entry 层用独立透明主题，均不受影响）；插入/删除后补一次 `refreshView()` 确保高亮跟随光标位置。
 
 **回归测试**：新增 `editor_align_probe_test.go`（文字起点 + 真实字宽）、`multiline_align_probe_test.go`（多行长 SQL 对齐）、`multicursor_highlight_test.go`（多光标段背景 / 无光标时无背景 / 底色 / 加高亮后仍对齐），并改写 `sql_editor_test.go` 为 RichText 段断言；`go build` / `go vet` / `go test ./...` 全绿。
+
+### 6.5 布局记忆与交互增强（2026-12-11）
+
+对照旧版 Vue 发现：窗口内布局（侧边栏宽度、编辑器/结果分割比、结果表列宽）重启即丢，是迁移后唯一明显的体验降级。本批补齐布局记忆，并顺手完善几处交互细节。
+
+| # | 增强点 | 落地方式 | 文件 |
+|---|---|---|---|
+| 1 | 侧边栏拖拽调宽 | 新增 `sidebarSplitter`（`desktop.Cursor` 为 HResize），拖动实时改 `sidebarLayout.width`、DragEnd 写回 `userSidebarWidth` | `sidebar_splitter.go` |
+| 2 | 布局记忆持久化 | `SettingsFile` 新增 `SidebarWidth` / `SplitOffset` / `ResultColWidth`（JSON 键 `result_col_widths`）；`saveLayout()` 退出写回，启动时恢复；`Normalize*` 做边界收敛 | `settings.go`、`main_window.go` |
+| 3 | 手动分割不被覆盖 | `lastAutoSplit` 比对当前 `mainSplit.Offset`，识别用户拖动后 `userSplitOffset` 定稿，自适应不再覆盖 | `main_window.go` |
+| 4 | 结果表列宽记忆 | `measureColumnWidth` 用 `fyne.MeasureText` 真实测量表头 + 前 200 行（80~600）；`setColumnWidths` 命中列名缓存优先，双击表头边缘 `autoFitColumn` 重算并写回，退出 `ColumnWidths()` 持久化 | `result_table.go` |
+| 5 | 单元格省略号防重叠 | 自研 `resultCell` 实现 Tappable/DoubleTappable（Fyne 双击命中只对实现接口的对象生效），`TextTruncateEllipsis` 让长文本不越界 | `result_table.go` |
+| 6 | 打开 SQL 文件 | 文件菜单 / 工具栏「打开 SQL 文件」→ `dialog.NewFileOpen`，去 BOM 后 `NewQueryTab` 在新标签打开，记住上次目录 | `tab_actions.go`、`i18n.go` |
+| 7 | 编辑器显隐 | 工具栏「▲ 隐藏 / ▼ 显示编辑器」把 `mainSplit.Offset=0` 让结果区占满，再点恢复上次分割比 | `editor_actions.go`、`i18n.go` |
+| 8 | 其他交互 | 标签栏接入「+ 新标签」按钮、移除工具栏冗余入口；连接对话框改 `NewCustomWithoutButtons` 去底部空白按钮区 | `main_window.go`、`tab_bar.go`、`connection_dialog.go` |
+
+**回归测试**：`settings_test.go` 新增 `TestSettingsManager_LayoutRoundTrip` / `TestNormalizeSidebarWidth` / `TestNormalizeSplitOffset`；`go build` / `go vet` / `go test ./...` 全绿。该批改动已随 commit `ac01c32` 提交并推送。
+
+### 6.6 连接失败提示（2026-12-27）
+
+用户反馈连接失败时状态栏提示不明显、且要求「同一失败只提醒一次但主动重试必须重新提醒」。
+
+| 问题 | 根因 | 落地 |
+|---|---|---|
+| 失败不可见 | 展开树的 `loadConnectionMeta` 失败时只改状态灯与状态栏文字 | `notifyConnError` 在 `fyne.Do` 内弹出模态对话框：浅红提示条（`#FDECEA`）+ 深红加粗标题（`#B71C1C`）+ 排查建议（`#7F1D1D`）+ 96px 滚动错误原文 +「复制错误 / 关闭」 |
+| 弹窗被挤出屏幕 | 状态栏 `widget.Label` 默认不换行，长错误把它撑成整行宽度，整个结果区最小宽度溢出画布 | 状态栏 `Truncation = TextTruncateEllipsis` 并用 `container.NewGridWrap(240)` 限宽，弹窗宽度按画布自适应（上限 520、下限 300） |
+| 反复展开刷屏 | 去重键在整个会话只增不减 | 去重键改为「connID + 错误原文」，由 `resetConnErrorHistory` 在连接 / 重连 / 断开 / 连接成功时按 connID 前缀清空 |
+| 提示文字看不清 | `widget.Label` 的 `LowImportance` 在浅色主题渲染成极浅灰，浅红底上几乎不可见；且 `Label` 无 `Color` 字段、`Theme` 不可赋值 | 改用 `canvas.Text`（`newWrappedText` 手动折行），颜色固定为深红，不受明暗主题影响 |
+
+文件：`connection_error.go`（新增）、`connection_actions.go`、`tree_pane.go`、`main_window.go`；`go build` / `go vet` / `go test ./internal/gui/...` 全绿。
 
 ## 7. 回归缺陷（已修复）
 

@@ -1,7 +1,7 @@
 # 代码索引
 
 > 按文件列出职责、关键入口与依赖关系，便于人和 AI 快速定位。
-> 更新时间：2026-12-10
+> 更新时间：2026-12-11
 
 ---
 
@@ -27,27 +27,29 @@ meteor-ch-workbench/
 │   │   ├── history.go      HistoryEntry + 200 条上限 + history.json
 │   │   ├── saved_sql.go   SavedSQL + 收藏 CRUD + saved_sqls.json
 │   │   ├── tabs.go         TabState + Tabs 持久化 + tabs.json
-│   │   ├── settings.go     AppSettings（RowLimit + 是否限制）
+│   │   ├── settings.go     SettingsFile（RowLimit / 语言 / 刷新间隔 / 保存目录 / 布局记忆）+ Normalize 边界收敛
 │   │   ├── export.go       配置导出注册表（JSON/YAML/CSV/DSN/DBeaver）
 │   │   └── import.go       配置导入注册表（JSON/YAML/CSV/DSN）
 │   └── gui/
 │       └── fyneapp/        Fyne v2 GUI 层（main_window.go 已按职责拆分）
-│           ├── main_window.go       MainWindow 结构体 + 构造 + 布局 + 快捷键 + 菜单 + 语言切换
+│           ├── main_window.go       MainWindow 结构体 + 构造 + 布局 + 布局记忆（saveLayout）+ 快捷键 + 菜单 + 语言切换 + 编辑器显隐
+│           ├── sidebar_splitter.go  侧边栏拖拽调宽分隔条（HResize 光标 + 宽度写回 userSidebarWidth）
 │           ├── tree_pane.go         Tree 懒加载 / 渲染 / 右键菜单 / 侧边栏刷新与选中
 │           ├── tree_dragdrop.go     Tree 拖拽排序 + 放置指示线
 │           ├── connection_actions.go 连接测试 / 连接 / 重连 / 断开
+│           ├── connection_error.go   连接失败模态弹窗（红色提示条 + 可复制错误原文）+ 同轮去重记录 connErrShown
 │           ├── query_actions.go     查询执行 / EXPLAIN / 查询设置 / 定时刷新
 │           ├── result_actions.go    单元格编辑待提交 / 筛选 / 结果右键菜单 / SQL 改写
 │           ├── tab_bar.go           自绘标签栏 CustomTabBar + tabBarButton（选中/悬停样式 + 右键菜单 + 标题截断）
-│           ├── tab_actions.go       标签新建/重命名/关闭（含批量）/保存/恢复 + 保存 SQL 文件 + 表在新标签打开
-│           ├── editor_actions.go    编辑器快捷操作 / 连接选择 / 文件夹排序
-│           ├── result_table.go      Table 包装器：BaseWidget + TableWithHeaders + filteredRows 搜索过滤 + SecondaryTappable 右键菜单
+│           ├── tab_actions.go       标签新建/重命名/关闭（含批量）/保存/恢复 + 保存 / 打开 SQL 文件 + 表在新标签打开
+│           ├── editor_actions.go    编辑器快捷操作 / 连接选择 / 文件夹排序 / 编辑器显隐切换
+│           ├── result_table.go      Table 包装器：BaseWidget + TableWithHeaders + filteredRows 搜索过滤 + SecondaryTappable 右键菜单 + 列宽真实测量/缓存/双击自适应
 │           ├── result_export.go     ShowFileSave 对话框 + ExportResultTo 直写
 │           ├── connection_dialog.go 连接新建/编辑/删除/测试对话框 + 文件夹新建/编辑对话框
 │           ├── tree_wrapper.go      Tree 节点自定义控件：treeNodeWidget（文本/选中/拖拽/单击/双击） + sidebarScroll（持有 Tree 实例实现懒加载替换）
 │           ├── side_panels.go       侧边栏四 Tab：连接 / 历史 / 收藏 / 配置
 │           ├── tabs.go              QueryTab 结构体 + 持久化序列化/反序列化 + looksLikeSelect + appendLimitOffset 辅助
-│           ├── i18n.go              LanguagePack 注册表 + tr() 全局翻译 + 语言探测
+│           ├── i18n.go              LanguagePack 注册表 + tr() 全局翻译 + 语言探测（含 SaveSQL/OpenSQL/编辑器显隐词条）
 │           ├── completion_context.go 上下文感知补全 + 库表候选 2 分钟缓存
 │           ├── completion_drag.go  补全浮层拖拽条
 │           ├── notifications.go    1.5s toast + 空结果空态 + 刷新倒计时
@@ -84,17 +86,19 @@ main.go
 
 | 文件 | 职责 |
 |---|---|
-| `main_window.go` | `MainWindow` 结构体、构造、布局（`fixedWidthLayout` / `ApplyAdaptiveLayout`）、快捷键注册（Ctrl+Enter / Ctrl+D / Ctrl+S / F2）、主菜单、语言切换与文案刷新 |
+| `main_window.go` | `MainWindow` 结构体、构造、布局（`fixedWidthLayout` / `ApplyAdaptiveLayout` / `mainSplit` 上下分割 + 编辑器显隐 `onToggleEditor`）、布局记忆（`saveLayout` 退出写回 + 启动时恢复 `userSidebarWidth` / `userSplitOffset`，`lastAutoSplit` 识别手动拖动）、快捷键注册（Ctrl+Enter / Ctrl+D / Ctrl+S / F2）、主菜单（含打开 / 保存 SQL 文件、新标签入口）、语言切换与文案刷新 |
 | `tree_pane.go` | `parseNodeID`、Tree 构建 / 渲染 / 懒加载、连接状态圆点、侧边栏刷新与选中、Tree 右键菜单、单击预览 / 双击表在新标签打开 |
 | `tree_dragdrop.go` | Tree 拖拽排序、放置指示线与文件夹移动 |
-| `connection_actions.go` | 连接测试 / 连接 / 重连 / 断开 |
+| `sidebar_splitter.go` | `sidebarSplitter`（`desktop.Cursor` 为 HResize）：拖动实时改 `sidebarLayout.width` 并写回 `userSidebarWidth`，DragEnd 定稿 |
+| `connection_actions.go` | 连接测试 / 连接 / 重连 / 断开；连接 / 重连 / 断开时调 `resetConnErrorHistory` 清空失败提示去重 |
+| `connection_error.go` | `notifyConnError`（去重后弹窗）、`showConnErrorDialog`（浅红提示条 + 深红标题 + 排查建议 + 96px 滚动错误原文 + 复制 / 关闭按钮）、`resetConnErrorHistory`（按 connID 前缀清理）、`newWrappedText`（canvas 文本手动折行以固定颜色） |
 | `query_actions.go` | `onRunQuery` / `runQueryInTab`、EXPLAIN 多模式、查询设置、定时刷新 |
 | `result_actions.go` | 待提交单元格编辑、多条件筛选、结果右键菜单、`guessTargetTable` |
 | `tab_bar.go` | 自绘标签栏 `CustomTabBar` + `tabBarButton`：选中 / 悬停样式、悬停关闭按钮、标题 18 rune 截断、右键菜单（重命名 / 关闭 / 关闭其他 / 关闭左侧 / 关闭右侧）；替代旧的 `container.AppTabs` |
 | `tab_actions.go` | 标签新建 / 重命名 / 关闭（含批量关闭左侧/右侧/其他）/ 保存 / 恢复、`onSaveSQLFile`（Ctrl+S 另存为 .sql）、`syncActiveTabTitle`（自动标题）、`openTableInNewTab` |
-| `editor_actions.go` | 注释 / 清空 / 格式化、连接选择、文件夹与连接排序 |
+| `editor_actions.go` | 注释 / 清空 / 格式化、连接选择、文件夹与连接排序、`onToggleEditor`（`mainSplit.Offset=0` 隐藏编辑器，按钮在「▲ 隐藏 / ▼ 显示」间切换） |
 
-关键结构体仍为 `MainWindow`（持有 sidebar/sidebarScroll/lastSelectedNode/editor/resultTable/**tabBar**/tabs/connections/folders/dbCache/connStates/pageSize/pageOffset/autoRefresh/refreshStop/pendingEdits/localizers）。
+关键结构体仍为 `MainWindow`（持有 sidebar/sidebarScroll/sidebarLayout/sidebarSplitter/lastSelectedNode/editor/editorToggleBtn/editorHidden/editorSplitOff/resultTable/**tabBar**/mainSplit/tabs/tabItems/connections/folders/dbCache/connStates/pageSize/pageOffset/autoRefresh/refreshStop/pendingEdits/localizers/connErrShown，以及布局记忆字段 userSidebarWidth / userSplitOffset / lastAutoSplit）。
 2026-12-10 起 `appTabs *container.AppTabs` 已改为 `tabBar *CustomTabBar`；侧边栏的 `appTabs` 保留在 `side_panels.go`，二者不再混淆。
 
 `editor` 字段类型为 `*sqlEditor`（见 `sql_editor.go`）；`knownTables()` / `knownColumns()` 为自动补全提供表名与结果集字段候选；`completionShortcut`（Ctrl/Cmd+Space）注册到 Canvas 触发补全。
@@ -125,7 +129,7 @@ SQL 词法分析与高亮/补全的纯逻辑层（无 UI 依赖，可单测）�
 - `wordPrefixAt` / `isCompletionRune` / `sqlRowColFromTextPos` / `sqlDefaultStyle` 等辅助函数
 - 单测：`sql_highlight_test.go`（表驱动，覆盖空串 / 注释 / 字符串 / 数字 / 判类边界 / 往返拼接 / 补全优先级 / 前缀解析 / 行列换算）
 
-### result_table.go (~8 KB)
+### result_table.go (~14 KB)
 Table 包装器，嵌入 `widget.BaseWidget` + `*widget.Table`，同时实现 `fyne.SecondaryTappable`：
 - 包装器结构：`CreateRenderer` / `MinSize` 透传给内部 Table，`Widget()` 返回 `*ResultTable` 自身（`fyne.CanvasObject`）
 - `filteredRows []int` 维护「可见行 → 原始行号」映射，所有 Table 回调自动适配
@@ -133,8 +137,9 @@ Table 包装器，嵌入 `widget.BaseWidget` + `*widget.Table`，同时实现 `f
 - `OnSelected` 缓存 `lastCol` / `lastRow`（绕过 Fyne Table 无公开选中 API）
 - `TappedSecondary` 用缓存值触发 `onRightClick` 回调 → 弹右键菜单
 - ShowHeaderRow + ShowHeaderColumn + HideSeparators
-- `setColumnWidths`：采样 200 行自动计算列宽（80~420 范围）
-- 辅助函数：`cellToString` / `sqlLiteral` / `buildInsertSQL` / `rowToTSV`
+- **单元格 `resultCell`**（2026-12-11）：自研 `CanvasObject` 实现 `Tappable` + `DoubleTappable`（Fyne 双击命中测试只对实现该接口的对象生效，裸 Label 会被上层 Table 拦截）；`Truncation = TextTruncateEllipsis` 让长文本显示省略号不越界重叠；单击经 `scheduleCellTap` 延迟（对齐系统双击时长）判定，双击表头左右边缘 8px 内调 `autoFitColumn` 自适应列宽
+- **列宽**（2026-12-11）：`measureColumnWidth` 用 `fyne.MeasureText` 按真实字体测量表头 + 前 200 行取最大值（限 80~600）；`setColumnWidths` 命中 `savedColWidths`（按列名缓存，来自 settings.json）优先；`autoFitColumn` 双击后重算并写回缓存；`SetSavedColumnWidths` / `ColumnWidths` 供布局记忆注入与退出持久化
+- 辅助函数：`cellToString` / `sqlLiteral` / `buildInsertSQL` / `rowToTSV` / `columnDisplayName`
 
 ### tree_wrapper.go (0.9 KB)
 Tree 节点自定义控件，绕过 Fyne Tree 无公开选中 API / 节点定制能力受限的问题：
@@ -161,8 +166,8 @@ Tree 节点自定义控件，绕过 Fyne Tree 无公开选中 API / 节点定制
 - `NewConnectionDialog(window, onSaved)` 构造
 - `showNew` / `showEdit(connID)` / `showDelete(connID)` / `showNewFolder` / `showEditFolder(folderID)`
 - TestConnection 后端调用 + dialog 显示结果
-- buildEditDialog 抽取的内部实现（showNew/showEdit 共用）
-- 表单字段：Name / Host / Port / Database / Username / Password / Folder 归属
+- buildEditDialog 抽取的内部实现（showNew/showEdit 共用），2026-12-11 改用 `dialog.NewCustomWithoutButtons` 去掉底部空白按钮区（自定义内容里已有保存 / 测试按钮）
+- 表单字段：Name / Host / Port / Database / Username / Password / Protocol / TLS / 压缩 / Folder 归属
 
 ### side_panels.go (6.6 KB)
 侧边栏 AppTabs（四个 TabItem）：
@@ -182,7 +187,8 @@ QueryTab + 持久化工具：
 ### tab_actions.go（标签与文件操作）
 - `onNewTab` / `onRenameTab` / `renameTabAt` / `onCloseTab` / `closeTabAt`：单标签增删改，关闭时取消运行中的查询、修正 `activeIdx`、恢复邻接标签
 - `closeOtherTabs` / `closeLeftTabs` / `closeRightTabs`：标签右键菜单的批量关闭，均保留至少一个标签
-- `onSaveSQLFile`：Ctrl+S / 文件菜单 / 工具栏「保存 SQL 到文件」，走 `dialog.ShowFileSave` 写 `.sql`；空编辑器提示
+- `onSaveSQLFile`：Ctrl+S / 文件菜单 / 工具栏「保存 SQL 到文件」，走 `dialog.ShowFileSave` 写 `.sql`；空编辑器提示；`rememberSaveDir` / `defaultSaveDir` 记住上次目录
+- `onOpenSQLFile`（2026-12-11）：文件菜单 / 工具栏「打开 SQL 文件」，走 `dialog.NewFileOpen` 读取 `.sql`，去掉 UTF-8 BOM 后 `NewQueryTab(content, uri.Name())` 在新标签打开（以文件名作标题），不覆盖当前编辑内容
 - `sanitizeFilename(name)`：替换 Windows 非法文件名字符、限长 80 字符
 - `syncActiveTabTitle(text)`：仅对「未命名 N」自动标题，取首个非空非注释行（≤40 字符 + `...`）更新标签标题；由 `editor.OnContentChanged` 触发
 - `openTableInNewTab(connID, db, obj)`：单击预览 / 双击表视图时新建标签执行 `SELECT * FROM ... LIMIT 100`，不覆盖当前编辑内容
@@ -288,8 +294,12 @@ Connection + Folder 管理。JSON 全量写回 + `sync.RWMutex`。
 ### tabs.go (3.5 KB)
 标签页持久化：TabState{Title, SQL} + activeIdx。重启恢复。
 
-### settings.go (3.5 KB)
-AppSettings{RowLimit int, NoLimit bool}。
+### settings.go
+`SettingsFile` 持久化到 settings.json：
+- 业务字段：`QueryRowLimit` / `Language` / `RefreshInterval` / `LastSaveDir`
+- 布局字段（2026-12-11）：`SidebarWidth`（侧边栏宽度 px）、`SplitOffset`（编辑器/结果分割比 0.15~0.85）、`ResultColWidth map[string]float64`（结果表列名 → 宽度 px，JSON 键 `result_col_widths`）
+- `NormalizeRefreshInterval` / `NormalizeRowLimit` / `NormalizeSidebarWidth` / `NormalizeSplitOffset`：读取时边界收敛，防止异常值破坏布局
+- 默认值：0 表示未设置，走窗口尺寸自适应
 
 ### export.go (9.3 KB)
 配置导出注册表（JSON/YAML/CSV/DSN/DBeaver）。sanitize 字段深拷贝后清空密码。
@@ -315,7 +325,7 @@ internal/config/
   ├── history_test.go           历史持久化
   ├── import_test.go            配置导入自动识别
   ├── saved_sql_test.go         收藏持久化
-  ├── settings_test.go          设置持久化
+  ├── settings_test.go          设置持久化 + 布局字段往返 + Normalize 边界
   └── tabs_test.go              标签页持久化
 
 internal/gui/fyneapp/
