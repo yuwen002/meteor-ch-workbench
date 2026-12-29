@@ -1,6 +1,8 @@
 package main
 
 import (
+	"time"
+
 	"fyne.io/fyne/v2"
 	"fyne.io/fyne/v2/app"
 	"fyne.io/fyne/v2/lang"
@@ -23,16 +25,42 @@ func main() {
 	_ = lang.AddTranslationsForLocale(zhHans, fyne.Locale("zh"))
 
 	f := app.NewWithID("meteor-ch-workbench")
+	// 全局字号收敛：Fyne 默认正文 14 偏大，密集的 SQL/表格界面放宽视图更合适。
+	fyneui.ApplyFontScale(f)
 	f.Lifecycle().SetOnStopped(func() {
 		fyneui.Shutdown()
 	})
 
 	w := f.NewWindow("Meteor CH Workbench")
 	w.SetIcon(appIcon)
-	w.Resize(initialWindowSize(f))
+	// 恢复上次退出时的窗口状态：尺寸、最大化、全屏。
+	restoreWindowState(w)
+	var lastNormalSize fyne.Size
+	savedFullscreen, savedMaximized := false, false
+	if settings, err := fyneui.Backend().GetSettings(); err == nil {
+		lastNormalSize = fyne.NewSize(float32(settings.WindowWidth), float32(settings.WindowHeight))
+		savedFullscreen = settings.WindowFullscreen
+		savedMaximized = settings.WindowMaximized
+	}
+	if savedFullscreen {
+		fyne.Do(func() { w.SetFullScreen(true) })
+	}
 	mw := fyneui.NewMainWindow(w)
+	mw.SetWindowStateTracker(&fyneui.WindowStateTracker{
+		LastNormalSize:    func() fyne.Size { return lastNormalSize },
+		SetLastNormalSize: func(s fyne.Size) { lastNormalSize = s },
+		Save:              saveWindowState,
+		StartMaximized:    savedMaximized,
+		StartFullscreen:   savedFullscreen,
+	})
 	w.SetContent(mw.CanvasObject())
-	w.CenterOnScreen()
+	if !savedFullscreen {
+		if savedMaximized {
+			restoreMaximized(w)
+		} else {
+			restoreWindowCenter(w)
+		}
+	}
 	w.ShowAndRun()
 }
 
@@ -43,6 +71,57 @@ const (
 	minWindowHeight  = 500
 	windowFillRatio  = 0.85
 )
+
+// restoreWindowState 用 settings.json 记录的窗口尺寸初始化主窗口，未记录时退回自适应尺寸。
+func restoreWindowState(w fyne.Window) {
+	settings, err := fyneui.Backend().GetSettings()
+	if err == nil && settings.WindowWidth > 0 && settings.WindowHeight > 0 {
+		w.Resize(fyne.NewSize(float32(settings.WindowWidth), float32(settings.WindowHeight)))
+		return
+	}
+	w.Resize(initialWindowSize(fyne.CurrentApp()))
+}
+
+// saveWindowState 退出前把当前窗口形态与普通窗口尺寸写回 settings.json。
+func saveWindowState(state fyneui.WindowState) {
+	settings, err := fyneui.Backend().GetSettings()
+	if err != nil {
+		return
+	}
+	settings.WindowMaximized = state.Maximized
+	settings.WindowFullscreen = state.Fullscreen
+	if state.NormalSize.Width > 0 && state.NormalSize.Height > 0 {
+		settings.WindowWidth = float64(state.NormalSize.Width)
+		settings.WindowHeight = float64(state.NormalSize.Height)
+	}
+	_, _ = fyneui.Backend().SaveSettings(settings)
+}
+
+// restoreMaximized 在启动时把窗口恢复成系统最大化态。
+// 必须等首帧创建完成、拿到 HWND 后才调 ShowWindow，所以先延迟一拍再执行；
+// 只 Resize 到工作区大小是不行的——那样窗口不会被系统的最大化停靠逻辑接管。
+func restoreMaximized(w fyne.Window) {
+	attempts := 0
+	var tick func()
+	tick = func() {
+		if fyneui.IsMaximized(w) || attempts >= maximizedRestoreAttempts {
+			return
+		}
+		attempts++
+		fyneui.MaximizeWindow(w)
+		time.AfterFunc(100*time.Millisecond, func() { fyne.Do(tick) })
+	}
+	time.AfterFunc(100*time.Millisecond, func() { fyne.Do(tick) })
+}
+
+const maximizedRestoreAttempts = 10
+
+// restoreWindowCenter 恢复普通窗口时把窗口居中，避免出现在左上角。
+func restoreWindowCenter(w fyne.Window) {
+	time.AfterFunc(80*time.Millisecond, func() {
+		fyne.Do(func() { w.CenterOnScreen() })
+	})
+}
 
 func initialWindowSize(f fyne.App) fyne.Size {
 	width, height := float32(baseWindowWidth), float32(baseWindowHeight)

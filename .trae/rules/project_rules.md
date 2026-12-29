@@ -58,11 +58,26 @@ go test ./...       # 后端测试（改 internal/ 或 fyneapp/ 必须跑）
 - 结果集分页是**前端拼接 LIMIT/OFFSET**（`appendLimitOffset`），不支持 ClickHouse 的 `IN` 过滤式分页。已有 LIMIT 的 SQL 跳过拼接。
 
 ## Git 提交约定
-- **commit message 一律用中文**，格式：`<模块/范围>：<改动简述>`，必要时换行补充细节。
-- 示例：`config：数据目录改为跟随 exe 的 config 子目录（绿色软件形态）`
-- 示例：`gui：关于对话框加入作者浮笙和邮箱信息`
-- 示例：`fix：修复 GoLand 单文件构建时报 appIcon 未定义`
-- 不要写英文 commit message。
+- **采用 Conventional Commits 格式**：`<type>(<scope>): <中文简述>`，括号内为作用域。
+- **type 只允许以下几种**（小写）：
+  - `feat` 新功能
+  - `fix` 修复 Bug
+  - `refactor` 重构（不改行为）
+  - `perf` 性能优化
+  - `style` 格式/样式调整（不影响逻辑）
+  - `docs` 仅文档变更
+  - `test` 仅测试变更
+  - `build` 构建/依赖/打包
+  - `chore` 杂项（配置、脚本、清理）
+- **scope 用模块或文件语义名**，小写，多个词用下划线或连字符，例如 `result_view` / `config` / `window_state` / `fyneapp` / `main`。
+- **冒号后接中文简述**，简述本身保持中文；type 与 scope 用英文。
+- 必要时空一行后补充细节，细节也用中文。
+- 示例：`feat(window_state): 记录普通/最大化/全屏三种形态并真实恢复最大化`
+- 示例：`refactor(result_view): 拆分结果表渲染与事件分发`
+- 示例：`fix(config): 修复带 BOM 的 settings.json 被静默忽略`
+- 示例：`docs(api): 补全 SettingsFile 字段定义`
+- 示例：`build: 加入 -H windowsgui 去掉 DOS 黑窗口`
+- 不要写成旧格式 `gui：xxx` 或纯英文 message。
 
 ## 文档同步约定
 - 后端新增/修改公开方法 → 更新 `docs/API.md`。

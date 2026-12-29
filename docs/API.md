@@ -551,11 +551,25 @@ interface TabsFile {
 
 ```ts
 interface SettingsFile {
-  query_row_limit: number   // 0 表示不限制
+  query_row_limit: number       // 查询结果行数上限，0 表示不限制
+  language?: string             // 界面语言代码（zh / en / 自定义语言包），空表示默认语言
+  refresh_interval?: number     // 定时刷新间隔（秒），0 表示未启用
+  last_save_dir?: string        // 上次保存 SQL/导出文件的目录，空表示首次使用
+  sidebar_width?: number        // 侧边栏宽度（像素），0 表示自适应
+  split_offset?: number         // 编辑器与结果区上下分割比（0.15~0.85），0 表示自适应
+  result_col_widths?: Record<string, number>  // 结果表列宽：列名 → 宽度（像素）
+  window_maximized?: boolean    // 上次退出时是否处于最大化
+  window_fullscreen?: boolean   // 上次退出时是否处于全屏
+  window_width?: number         // 普通窗口宽度（像素），0 表示自适应
+  window_height?: number        // 普通窗口高度（像素），0 表示自适应
 }
 ```
 
 > 存于 `settings.json`，采用「内存缓存 + `sync.RWMutex` + 全量写回」。写入前经 `NormalizeRowLimit` 收敛：负数或小于 `RowLimitMin = 100` 退回默认 50000，超过 `RowLimitMax = 1000000` 截断到上限，`0` 原样保留表示不限制。文件损坏或缺失时 `RowLimit()` 静默退回默认值，保证查询不会因设置文件异常而失败。
+>
+> 窗口记忆字段语义：`window_maximized` / `window_fullscreen` 记录上次退出时的窗口形态；`window_width` / `window_height` 记录**普通窗口**尺寸（最大化 / 全屏期间退出也保存还原后的尺寸，不会被最大化尺寸覆盖），重启时先按该尺寸建窗、再按形态恢复。
+>
+> 手改 `settings.json` 必须保存为**无 BOM 的 UTF-8**；带 BOM 会使 `json.Unmarshal` 失败，整份配置被静默忽略。
 
 ---
 

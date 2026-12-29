@@ -138,6 +138,10 @@ type MainWindow struct {
 
 	layoutStop chan struct{}
 
+	// 窗口状态记忆：全屏开关与普通窗口尺寸，退出时写回 settings.json。
+	windowState     *WindowStateTracker
+	windowStateStop chan struct{}
+
 	// 布局记忆：用户拖动后覆盖自适应默认值；退出时写回 settings.json。
 	userSidebarWidth float64 // 0 表示未手动调整，走自适应
 	userSplitOffset  float64 // 0 表示未手动调整，走自适应
@@ -326,9 +330,14 @@ func (mw *MainWindow) setupLifecycle() {
 	mw.window.SetCloseIntercept(func() {
 		mw.saveTabs()
 		mw.saveLayout()
+		mw.saveWindowState()
 		if mw.layoutStop != nil {
 			close(mw.layoutStop)
 			mw.layoutStop = nil
+		}
+		if mw.windowStateStop != nil {
+			close(mw.windowStateStop)
+			mw.windowStateStop = nil
 		}
 		if mw.refreshStop != nil {
 			close(mw.refreshStop)

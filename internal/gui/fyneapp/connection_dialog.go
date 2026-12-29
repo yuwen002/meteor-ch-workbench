@@ -266,7 +266,7 @@ func (cd *ConnectionDialog) buildEditDialog(connID string, existing *config.Conn
 		if err := Backend().TestConnection(conn); err != nil {
 			dialog.ShowError(fmt.Errorf(tr("连接失败: %w"), err), cd.window)
 		} else {
-			dialog.ShowInformation(tr("成功"), tr("连接测试通过"), cd.window)
+			showNotice(cd.window, tr("连接测试通过"), fmt.Sprintf(tr("已连通 %s:%d"), conn.Host, conn.Port), noticeSuccess)
 		}
 	})
 

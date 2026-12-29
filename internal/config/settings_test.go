@@ -53,10 +53,10 @@ func TestSettingsManager_LayoutRoundTrip(t *testing.T) {
 	mgr := NewSettingsManager(dir)
 
 	saved := SettingsFile{
-		QueryRowLimit:   5000,
-		SidebarWidth:    256,
-		SplitOffset:     0.4,
-		ResultColWidth:  map[string]float64{"id": 120, "name": 240.5},
+		QueryRowLimit:  5000,
+		SidebarWidth:   256,
+		SplitOffset:    0.4,
+		ResultColWidth: map[string]float64{"id": 120, "name": 240.5},
 	}
 	if err := mgr.Save(saved); err != nil {
 		t.Fatalf("保存失败: %v", err)
@@ -129,6 +129,72 @@ func TestNormalizeSplitOffset(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			if got := NormalizeSplitOffset(c.in); got != c.want {
 				t.Fatalf("NormalizeSplitOffset(%v) = %v，期望 %v", c.in, got, c.want)
+			}
+		})
+	}
+}
+func TestSettingsManager_WindowStateRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	mgr := NewSettingsManager(dir)
+
+	saved := SettingsFile{
+		QueryRowLimit:    1000,
+		WindowMaximized:  true,
+		WindowFullscreen: true,
+		WindowWidth:      1280,
+		WindowHeight:     800,
+	}
+	if err := mgr.Save(saved); err != nil {
+		t.Fatalf("保存失败: %v", err)
+	}
+
+	reloaded := NewSettingsManager(dir)
+	loaded, err := reloaded.Load()
+	if err != nil {
+		t.Fatalf("重新加载失败: %v", err)
+	}
+	if !loaded.WindowMaximized {
+		t.Fatalf("WindowMaximized 往返不一致，期望 true，实际 false")
+	}
+	if !loaded.WindowFullscreen {
+		t.Fatalf("WindowFullscreen 往返不一致，期望 true，实际 false")
+	}
+	if loaded.WindowWidth != saved.WindowWidth || loaded.WindowHeight != saved.WindowHeight {
+		t.Fatalf("窗口尺寸往返不一致，期望 %v/%v，实际 %v/%v",
+			saved.WindowWidth, saved.WindowHeight, loaded.WindowWidth, loaded.WindowHeight)
+	}
+}
+
+func TestSettingsManager_WindowStateDefault(t *testing.T) {
+	loaded, err := NewSettingsManager(t.TempDir()).Load()
+	if err != nil {
+		t.Fatalf("加载失败: %v", err)
+	}
+	if loaded.WindowMaximized || loaded.WindowFullscreen || loaded.WindowWidth != 0 || loaded.WindowHeight != 0 {
+		t.Fatalf("首次应无窗口记忆，实际 maximized=%v fullscreen=%v size=%vx%v",
+			loaded.WindowMaximized, loaded.WindowFullscreen, loaded.WindowWidth, loaded.WindowHeight)
+	}
+}
+
+func TestNormalizeWindowSize(t *testing.T) {
+	cases := []struct {
+		name         string
+		inW, inH     float64
+		wantW, wantH float64
+	}{
+		{"零值表示自适应", 0, 0, 0, 0},
+		{"负值表示自适应", -1, -1, 0, 0},
+		{"低于下限截断", 100, 100, WindowWidthMin, WindowHeightMin},
+		{"区间内原样", 1280, 800, 1280, 800},
+		{"高于上限截断", 20000, 20000, WindowWidthMax, WindowHeightMax},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := NormalizeWindowWidth(c.inW); got != c.wantW {
+				t.Fatalf("NormalizeWindowWidth(%v) = %v，期望 %v", c.inW, got, c.wantW)
+			}
+			if got := NormalizeWindowHeight(c.inH); got != c.wantH {
+				t.Fatalf("NormalizeWindowHeight(%v) = %v，期望 %v", c.inH, got, c.wantH)
 			}
 		})
 	}

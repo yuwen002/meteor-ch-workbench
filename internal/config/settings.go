@@ -27,9 +27,15 @@ type SettingsFile struct {
 	LastSaveDir     string `json:"last_save_dir,omitempty"`    // 上次保存 SQL/导出文件的目录，空表示首次使用
 
 	// 布局记忆：侧边栏宽度、编辑器/结果分割比、结果表列宽在退出时保存，重启恢复。
-	SidebarWidth   float64          `json:"sidebar_width,omitempty"`  // 侧边栏宽度（像素），0 表示自适应
-	SplitOffset    float64          `json:"split_offset,omitempty"`   // 编辑器与结果区上下分割比（0.15~0.85），0 表示自适应
+	SidebarWidth   float64            `json:"sidebar_width,omitempty"`     // 侧边栏宽度（像素），0 表示自适应
+	SplitOffset    float64            `json:"split_offset,omitempty"`      // 编辑器与结果区上下分割比（0.15~0.85），0 表示自适应
 	ResultColWidth map[string]float64 `json:"result_col_widths,omitempty"` // 结果表列宽：列名 → 宽度（像素）
+
+	// 窗口记忆：最大化/全屏状态与还原后的普通窗口尺寸在退出时保存，重启恢复。
+	WindowMaximized  bool    `json:"window_maximized,omitempty"`  // 上次退出时是否处于最大化
+	WindowFullscreen bool    `json:"window_fullscreen,omitempty"` // 上次退出时是否处于全屏
+	WindowWidth      float64 `json:"window_width,omitempty"`      // 普通窗口宽度（像素），0 表示自适应
+	WindowHeight     float64 `json:"window_height,omitempty"`     // 普通窗口高度（像素），0 表示自适应
 }
 
 // SettingsManager 负责 settings.json 的读写与内存缓存。
@@ -67,13 +73,17 @@ func (s *SettingsManager) load() error {
 			return err
 		}
 		s.data = SettingsFile{
-			QueryRowLimit:   NormalizeRowLimit(sf.QueryRowLimit),
-			Language:        sf.Language,
-			RefreshInterval: NormalizeRefreshInterval(sf.RefreshInterval),
-			LastSaveDir:     sf.LastSaveDir,
-			SidebarWidth:    NormalizeSidebarWidth(sf.SidebarWidth),
-			SplitOffset:     NormalizeSplitOffset(sf.SplitOffset),
-			ResultColWidth:  sf.ResultColWidth,
+			QueryRowLimit:    NormalizeRowLimit(sf.QueryRowLimit),
+			Language:         sf.Language,
+			RefreshInterval:  NormalizeRefreshInterval(sf.RefreshInterval),
+			LastSaveDir:      sf.LastSaveDir,
+			SidebarWidth:     NormalizeSidebarWidth(sf.SidebarWidth),
+			SplitOffset:      NormalizeSplitOffset(sf.SplitOffset),
+			ResultColWidth:   sf.ResultColWidth,
+			WindowMaximized:  sf.WindowMaximized,
+			WindowFullscreen: sf.WindowFullscreen,
+			WindowWidth:      NormalizeWindowWidth(sf.WindowWidth),
+			WindowHeight:     NormalizeWindowHeight(sf.WindowHeight),
 		}
 	}
 	s.loaded = true
@@ -106,13 +116,17 @@ func (s *SettingsManager) Save(settings SettingsFile) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.data = SettingsFile{
-		QueryRowLimit:   NormalizeRowLimit(settings.QueryRowLimit),
-		Language:        settings.Language,
-		RefreshInterval: NormalizeRefreshInterval(settings.RefreshInterval),
-		LastSaveDir:     settings.LastSaveDir,
-		SidebarWidth:    NormalizeSidebarWidth(settings.SidebarWidth),
-		SplitOffset:     NormalizeSplitOffset(settings.SplitOffset),
-		ResultColWidth:  settings.ResultColWidth,
+		QueryRowLimit:    NormalizeRowLimit(settings.QueryRowLimit),
+		Language:         settings.Language,
+		RefreshInterval:  NormalizeRefreshInterval(settings.RefreshInterval),
+		LastSaveDir:      settings.LastSaveDir,
+		SidebarWidth:     NormalizeSidebarWidth(settings.SidebarWidth),
+		SplitOffset:      NormalizeSplitOffset(settings.SplitOffset),
+		ResultColWidth:   settings.ResultColWidth,
+		WindowMaximized:  settings.WindowMaximized,
+		WindowFullscreen: settings.WindowFullscreen,
+		WindowWidth:      NormalizeWindowWidth(settings.WindowWidth),
+		WindowHeight:     NormalizeWindowHeight(settings.WindowHeight),
 	}
 	s.loaded = true
 	return s.flush()
@@ -186,6 +200,37 @@ func NormalizeSplitOffset(v float64) float64 {
 	}
 	if v > SplitOffsetMax {
 		return SplitOffsetMax
+	}
+	return v
+}
+
+// 窗口尺寸的合法区间。0 一律视为「未设置/自适应」。
+const (
+	WindowWidthMin  = 640
+	WindowWidthMax  = 10000
+	WindowHeightMin = 480
+	WindowHeightMax = 10000
+)
+
+// NormalizeWindowWidth 收敛记忆的窗口宽度：0 表示自适应；越界截断到合法区间。
+func NormalizeWindowWidth(v float64) float64 {
+	return normalizeWindowDimension(v, WindowWidthMin, WindowWidthMax)
+}
+
+// NormalizeWindowHeight 收敛记忆的窗口高度：0 表示自适应；越界截断到合法区间。
+func NormalizeWindowHeight(v float64) float64 {
+	return normalizeWindowDimension(v, WindowHeightMin, WindowHeightMax)
+}
+
+func normalizeWindowDimension(v, min, max float64) float64 {
+	if v <= 0 {
+		return 0
+	}
+	if v < min {
+		return min
+	}
+	if v > max {
+		return max
 	}
 	return v
 }

@@ -97,6 +97,15 @@ main.go
 | `tab_bar.go` | 自绘标签栏 `CustomTabBar` + `tabBarButton`：选中 / 悬停样式、悬停关闭按钮、标题 18 rune 截断、右键菜单（重命名 / 关闭 / 关闭其他 / 关闭左侧 / 关闭右侧）；替代旧的 `container.AppTabs` |
 | `tab_actions.go` | 标签新建 / 重命名 / 关闭（含批量关闭左侧/右侧/其他）/ 保存 / 恢复、`onSaveSQLFile`（Ctrl+S 另存为 .sql）、`syncActiveTabTitle`（自动标题）、`openTableInNewTab` |
 | `editor_actions.go` | 注释 / 清空 / 格式化、连接选择、文件夹与连接排序、`onToggleEditor`（`mainSplit.Offset=0` 隐藏编辑器，按钮在「▲ 隐藏 / ▼ 显示」间切换） |
+| `window_state.go` | `WindowStateTracker` / `WindowState`：无原生回调时用 300ms 轮询识别全屏 / 最大化切换，进入时记下切换前尺寸作为普通窗口尺寸、退出时还原；`saveWindowState` 退出前读取形态与尺寸交给 `main.go` 落盘。`StartMaximized` / `StartFullscreen` 让启动恢复时先等目标形态就位再开始比对，避免过渡态尺寸污染普通尺寸 |
+| `window_maximize.go` | 全平台通用部分：`workAreaSize`（GLFW 取主显示器工作区，扣任务栏）、`sizeFillsArea` / `isMaximizedSize`（铺满判定兜底）、`ensureGLFW` |
+| `window_maximize_windows.go` | `//go:build windows`：动态加载 `user32.dll`，`IsMaximized` 用 `IsZoomed`、`MaximizeWindow` / `RestoreWindow` 用 `ShowWindow(SW_MAXIMIZE / SW_RESTORE)`，经 `driver.WindowsWindowContext` 取 HWND |
+| `window_maximize_darwin.go` | `//go:build darwin`：cgo 调 Cocoa，`[win isZoomed]` / `[win zoom:nil]`，经 `driver.MacWindowContext` 取 NSWindow |
+| `window_maximize_other.go` | `//go:build !windows && !darwin`：Linux 等无统一最大化原语的平台，用 `Resize` 铺满工作区模拟最大化并记录状态 |
+| `font_scale.go` | 全局字号缩放 `scaledTheme`：包裹全局主题仅调整 `SizeNameText` / `SizeNameCaptionText`，保留原颜色与图标；同时下调模态遮罩 `ColorNameOverlayBackground` 透明度 |
+| `notice_dialog.go` | 紧凑提示对话框：替代 `dialog.ShowInformation`（其图标与按钮垂直居中重叠、布局难看），单列居中排版 + 统一按钮 |
+| `connection_dialog.go` | 连接新增 / 编辑对话框、连接测试（成功时用 `notice_dialog.go` 的紧凑提示） |
+| `i18n.go` | 界面文案本地化表与 `localizer`，含「已连通 %s:%d」等提示文案 |
 
 关键结构体仍为 `MainWindow`（持有 sidebar/sidebarScroll/sidebarLayout/sidebarSplitter/lastSelectedNode/editor/editorToggleBtn/editorHidden/editorSplitOff/resultTable/**tabBar**/mainSplit/tabs/tabItems/connections/folders/dbCache/connStates/pageSize/pageOffset/autoRefresh/refreshStop/pendingEdits/localizers/connErrShown，以及布局记忆字段 userSidebarWidth / userSplitOffset / lastAutoSplit）。
 2026-12-10 起 `appTabs *container.AppTabs` 已改为 `tabBar *CustomTabBar`；侧边栏的 `appTabs` 保留在 `side_panels.go`，二者不再混淆。
