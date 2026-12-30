@@ -28,3 +28,4 @@ _*.go
 # 本机私有配置（含凭据，绝不入库）
 .ssh/
 .workbuddy/
+config/
