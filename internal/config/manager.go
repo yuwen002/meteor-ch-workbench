@@ -16,8 +16,9 @@ import (
 
 // Folder 表示侧边栏中的一个连接分组，用于把多个连接归类管理。
 type Folder struct {
-	ID   string `json:"id"`   // 文件夹唯一标识，由 GenID 生成的 16 位十六进制串
-	Name string `json:"name"` // 文件夹显示名称
+	ID    string `json:"id"`              // 文件夹唯一标识，由 GenID 生成的 16 位十六进制串
+	Name  string `json:"name"`            // 文件夹显示名称
+	Color string `json:"color,omitempty"` // 分组标识色（十六进制 #RRGGBB），空表示未设置
 }
 
 // Connection 表示一条 ClickHouse 连接配置。
@@ -34,6 +35,7 @@ type Connection struct {
 	Database    string `json:"database"`            // 默认数据库，可为空
 	Secure      bool   `json:"secure"`              // 是否启用加密连接（TLS）
 	UseCompress bool   `json:"use_compress"`        // 是否启用传输压缩
+	Color       string `json:"color,omitempty"`     // 连接自身标识色（#RRGGBB），空表示继承所属分组
 }
 
 // GenID 为连接生成一个随机的 16 位十六进制 ID。

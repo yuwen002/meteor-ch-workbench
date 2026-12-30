@@ -74,8 +74,11 @@ func (cd *ConnectionDialog) showEditFolder(folderID string) {
 	name := widget.NewEntry()
 	name.SetText(existing.Name)
 
+	colorSelect := newColorSelect(existing.Color)
+
 	formItems := []*widget.FormItem{
 		{Text: tr("分组名称"), Widget: name},
+		{Text: tr("标识颜色"), Widget: colorSelect.Object()},
 	}
 	dlg := dialog.NewForm(tr("编辑分组"), tr("保存"), tr("取消"), formItems, func(ok bool) {
 		if !ok {
@@ -86,6 +89,7 @@ func (cd *ConnectionDialog) showEditFolder(folderID string) {
 			return
 		}
 		existing.Name = name.Text
+		existing.Color = colorSelect.Value()
 		if err := Backend().SaveFolder(*existing); err != nil {
 			dialog.ShowError(err, cd.window)
 			return
@@ -166,6 +170,11 @@ func (cd *ConnectionDialog) buildEditDialog(connID string, existing *config.Conn
 	folderSelect.Selected = folderNames[0]
 
 	isNew := existing == nil
+	colorSelect := newColorSelect("")
+	if !isNew {
+		colorSelect = newColorSelect(existing.Color)
+	}
+
 	title := tr("新建连接")
 	if !isNew {
 		title = tr("编辑连接")
@@ -191,6 +200,7 @@ func (cd *ConnectionDialog) buildEditDialog(connID string, existing *config.Conn
 	formItems := []*widget.FormItem{
 		{Text: tr("连接名称"), Widget: name},
 		{Text: tr("所属分组"), Widget: folderSelect},
+		{Text: tr("标识颜色"), Widget: colorSelect.Object()},
 		{Text: tr("协议"), Widget: protocolSelect},
 		{Text: tr("主机"), Widget: host},
 		{Text: tr("端口"), Widget: port},
@@ -227,6 +237,7 @@ func (cd *ConnectionDialog) buildEditDialog(connID string, existing *config.Conn
 			Database:    database.Text,
 			Secure:      secureCheck.Checked,
 			UseCompress: compressCheck.Checked,
+			Color:       colorSelect.Value(),
 		}
 		if isNew {
 			conn.GenID()
@@ -316,9 +327,11 @@ func (cd *ConnectionDialog) buildEditDialog(connID string, existing *config.Conn
 
 func (cd *ConnectionDialog) showNewFolder() {
 	name := widget.NewEntry()
+	colorSelect := newColorSelect("")
 
 	items := []*widget.FormItem{
 		{Text: tr("分组名称"), Widget: name},
+		{Text: tr("标识颜色"), Widget: colorSelect.Object()},
 	}
 	dlg := dialog.NewForm(tr("新建分组"), tr("创建"), tr("取消"), items, func(ok bool) {
 		if !ok {
@@ -328,7 +341,7 @@ func (cd *ConnectionDialog) showNewFolder() {
 			dialog.ShowInformation(tr("提示"), tr("名称不能为空"), cd.window)
 			return
 		}
-		f := config.Folder{Name: name.Text}
+		f := config.Folder{Name: name.Text, Color: colorSelect.Value()}
 		f.GenID()
 		if err := Backend().SaveFolder(f); err != nil {
 			dialog.ShowError(err, cd.window)

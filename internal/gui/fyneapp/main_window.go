@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"fyne.io/fyne/v2"
+	"fyne.io/fyne/v2/canvas"
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/layout"
@@ -114,6 +115,13 @@ type MainWindow struct {
 	folders      []config.Folder
 	activeConnID string
 	connSelect   *widget.Select
+
+	// 连接标识色（DBeaver 风格）：当前激活连接的最终色（连接自身 > 所属分组）
+	// 会实时反映到连接下拉框描边与结果区标题色带，用于一眼区分生产/测试等环境。
+	connColorBand *colorBand
+	connSelectCard *canvas.Rectangle
+	editorTopBand *colorBand
+	resultHeaderBG *canvas.Rectangle
 
 	editorHidden    bool
 	editorSplitOff  float64
@@ -513,7 +521,10 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 	mw.connSelect = connSelect
 	mw.syncConnSelect()
 
-	connSelectBox := container.NewGridWrap(fyne.NewSize(160, connSelect.MinSize().Height), connSelect)
+	card, connSelectBox := colorCard(connSelect)
+	card.SetMinSize(fyne.NewSize(160, 0))
+	mw.connSelectCard = card
+	connSelectBox.Resize(fyne.NewSize(168, connSelect.MinSize().Height))
 
 	mw.editorToggleBtn = widget.NewButton(mw.tr.HideEditor, mw.onToggleEditor)
 	mw.addLocalizer(func() {
@@ -680,7 +691,7 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 	})
 	mw.localizeButton(restoreColsBtn, func(t langStrings) string { return t.RestoreColumns })
 
-	resultHeader := container.NewVBox(
+	resultHeaderInner := container.NewVBox(
 		container.NewHBox(
 			locLabel(func(t langStrings) string { return t.Results }),
 			layout.NewSpacer(),
@@ -700,6 +711,14 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 			refreshBtn,
 			exportBtn,
 		),
+	)
+	// 结果区标题条：叠一层随连接着色的淡色底 + 左侧实色竖条，DBeaver 风格的环境标识。
+	mw.resultHeaderBG = canvas.NewRectangle(nil)
+	mw.connColorBand = newColorBand()
+	mw.editorTopBand = newColorBand()
+	resultHeader := container.NewStack(
+		mw.resultHeaderBG,
+		container.NewBorder(nil, nil, mw.connColorBand.Object(), nil, resultHeaderInner),
 	)
 	// 待提交条：单元格编辑后并不立即执行，先进入队列，统一应用/撤销。
 	mw.pendingLabel = widget.NewLabel(fmt.Sprintf(mw.tr.PendingFmt, 0))

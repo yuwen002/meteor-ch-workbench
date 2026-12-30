@@ -46,6 +46,9 @@ meteor-ch-workbench/
 │           ├── result_table.go      Table 包装器：BaseWidget + TableWithHeaders + filteredRows 搜索过滤 + SecondaryTappable 右键菜单 + 列宽真实测量/缓存/双击自适应
 │           ├── result_export.go     ShowFileSave 对话框 + ExportResultTo 直写
 │           ├── connection_dialog.go 连接新建/编辑/删除/测试对话框 + 文件夹新建/编辑对话框
+│           ├── conn_color.go        连接标识色：预设色板、hex 解析、颜色继承计算（连接自身 > 分组）
+│           ├── conn_color_apply.go  执行窗口着色：结果标题色带 / 连接下拉框描边刷新（DBeaver 风格）
+│           ├── color_select.go      颜色选择控件：色块预览 + 预设色板下拉
 │           ├── tree_wrapper.go      Tree 节点自定义控件：treeNodeWidget（文本/选中/拖拽/单击/双击） + sidebarScroll（持有 Tree 实例实现懒加载替换）
 │           ├── side_panels.go       侧边栏四 Tab：连接 / 历史 / 收藏 / 配置
 │           ├── tabs.go              QueryTab 结构体 + 持久化序列化/反序列化 + looksLikeSelect + appendLimitOffset 辅助

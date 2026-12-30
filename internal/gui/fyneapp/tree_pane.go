@@ -209,6 +209,9 @@ func (mw *MainWindow) renderNodeText(id widget.TreeNodeID, node *treeNodeWidget)
 	case "folder":
 		for _, f := range mw.folders {
 			if f.ID == parts[0] {
+				if mark, ok := parseHexColor(f.Color); ok {
+					node.SetStatusDot(mark)
+				}
 				count := 0
 				for _, c := range mw.connections {
 					if c.FolderID == f.ID {
@@ -436,6 +439,8 @@ func (mw *MainWindow) refreshSidebar() {
 	}
 	mw.connections = data.Connections
 	mw.folders = data.Folders
+	// 分组颜色可能刚被修改，连接继承色随之变化，需重新计算执行窗口着色。
+	mw.applyConnColor()
 
 	openIDs := map[widget.TreeNodeID]bool{}
 	if mw.sidebar != nil {
@@ -574,6 +579,8 @@ func (mw *MainWindow) onTableDoubleClick(id widget.TreeNodeID) {
 }
 
 func (mw *MainWindow) updateStatus() {
+	// 连接切换/标签切换都会走到这里，顺带同步执行窗口的环境标识色。
+	mw.applyConnColor()
 	if mw.resultTable == nil {
 		return
 	}

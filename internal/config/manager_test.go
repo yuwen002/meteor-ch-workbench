@@ -1,6 +1,7 @@
-﻿package config
+package config
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -192,5 +193,74 @@ func TestImportDataStripsBOM(t *testing.T) {
 	}
 	if len(df.Folders) != 1 || df.Folders[0].ID != "f1" {
 		t.Errorf("want 1 folder f1, got %+v", df.Folders)
+	}
+}
+func TestFolderAndConnectionColorRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "connections.json")
+	m := &Manager{path: path, dir: dir}
+
+	if err := m.SaveFolder(Folder{ID: "f1", Name: "生产", Color: "#D93025"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SaveConnection(Connection{
+		ID:       "c1",
+		FolderID: "f1",
+		Name:     "继承分组色",
+		Host:     "10.0.0.1",
+		Port:     9000,
+		Protocol: "native",
+		User:     "default",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.SaveConnection(Connection{
+		ID:       "c2",
+		FolderID: "f1",
+		Name:     "自身覆盖色",
+		Host:     "10.0.0.2",
+		Port:     9000,
+		Protocol: "native",
+		User:     "default",
+		Color:    "#2EA043",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := m.LoadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data.Folders[0].Color != "#D93025" {
+		t.Errorf("folder color = %q, want #D93025", data.Folders[0].Color)
+	}
+	for _, c := range data.Connections {
+		switch c.ID {
+		case "c1":
+			if c.Color != "" {
+				t.Errorf("c1 color should stay empty (inherit), got %q", c.Color)
+			}
+		case "c2":
+			if c.Color != "#2EA043" {
+				t.Errorf("c2 color = %q, want #2EA043", c.Color)
+			}
+		}
+	}
+}
+
+func TestFolderColorOmittedWhenEmpty(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "connections.json")
+	m := &Manager{path: path, dir: dir}
+
+	if err := m.SaveFolder(Folder{ID: "f1", Name: "无颜色"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(`"color"`)) {
+		t.Errorf("empty color should be omitted by omitempty, file:\n%s", raw)
 	}
 }

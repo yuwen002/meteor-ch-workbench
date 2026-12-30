@@ -25,6 +25,7 @@ func (mw *MainWindow) onSelectConnByName(name string) {
 			mw.activeConnID = c.ID
 			mw.updateStatus()
 			mw.refreshSidebar()
+			mw.applyConnColor()
 			if mw.dbCache[c.ID] == nil || !mw.dbCache[c.ID].loaded {
 				mw.loadConnectionMeta(c.ID)
 			}

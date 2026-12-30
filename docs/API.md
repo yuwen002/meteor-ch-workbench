@@ -66,6 +66,7 @@ interface Connection {
   database: string
   secure: boolean
   use_compress: boolean
+  color?: string   // 连接自身标识色 #RRGGBB，空/缺省表示继承所属分组颜色
 }
 ```
 
@@ -119,8 +120,11 @@ Folder 结构：
 interface Folder {
   id: string
   name: string
+  color?: string   // 分组标识色 #RRGGBB，空/缺省表示未设置
 }
 ```
+
+**颜色优先级**：连接的最终标识色 = `Connection.color`（若已设置）→ 否则继承所属 `Folder.color` → 都没有则为无色（UI 回退主题默认色）。
 
 ---
 
