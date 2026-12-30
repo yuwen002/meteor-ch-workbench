@@ -98,7 +98,7 @@ func (cd *ConnectionDialog) showEditFolder(folderID string) {
 			cd.onSaved()
 		}
 	}, cd.window)
-	dlg.Resize(fyne.NewSize(360, 180))
+	dlg.Resize(fyne.NewSize(420, 240))
 	dlg.Show()
 }
 
@@ -308,7 +308,7 @@ func (cd *ConnectionDialog) buildEditDialog(connID string, existing *config.Conn
 	dlg = dialog.NewForm(title, "", "", formItems, func(_ bool) {}, cd.window)
 
 	form := widget.NewForm(formItems...)
-	form.Resize(fyne.NewSize(460, 420))
+	form.Resize(fyne.NewSize(500, 500))
 
 	buttons := container.NewHBox(
 		saveBtn, testBtn, cancelBtn, deleteBtn,
@@ -320,7 +320,7 @@ func (cd *ConnectionDialog) buildEditDialog(connID string, existing *config.Conn
 	)
 
 	custom := dialog.NewCustomWithoutButtons(title, content, cd.window)
-	custom.Resize(fyne.NewSize(500, 560))
+	custom.Resize(fyne.NewSize(540, 640))
 	dlg = custom
 	dlg.Show()
 }
@@ -351,6 +351,6 @@ func (cd *ConnectionDialog) showNewFolder() {
 			cd.onSaved()
 		}
 	}, cd.window)
-	dlg.Resize(fyne.NewSize(360, 180))
+	dlg.Resize(fyne.NewSize(420, 240))
 	dlg.Show()
 }

@@ -113,7 +113,7 @@ func (sp *SidePanels) buildHistoryPanel() fyne.CanvasObject {
 		}
 		sp.editor.SetText(entries[id].SQL)
 		if entries[id].ConnectionID != "" {
-			sp.mainWindow.activeConnID = entries[id].ConnectionID
+			sp.mainWindow.setActiveConn(entries[id].ConnectionID)
 			sp.mainWindow.sidebar.Refresh()
 		}
 	}

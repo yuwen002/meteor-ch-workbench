@@ -22,10 +22,9 @@ func (mw *MainWindow) connSelectNames() []string {
 func (mw *MainWindow) onSelectConnByName(name string) {
 	for _, c := range mw.connections {
 		if c.Name == name || (c.Name == "" && c.Host == name) {
-			mw.activeConnID = c.ID
+			mw.setActiveConn(c.ID)
 			mw.updateStatus()
 			mw.refreshSidebar()
-			mw.applyConnColor()
 			if mw.dbCache[c.ID] == nil || !mw.dbCache[c.ID].loaded {
 				mw.loadConnectionMeta(c.ID)
 			}

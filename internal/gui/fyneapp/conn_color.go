@@ -134,6 +134,13 @@ func (mw *MainWindow) folderColorHex(folderID string) string {
 	return ""
 }
 
+// DBeaver 风格环境着色的混合强度（相对主题背景）。
+// 整行/整块淡色底要能一眼分辨环境，但不能压过文字与表格内容。
+const (
+	connColorTintAlpha uint8 = 0x38 // 树行、标签栏、连接选择器、状态栏连接块
+	connColorTabAlpha  uint8 = 0x55 // 当前选中的编辑器标签
+)
+
 // blendOnSurface 把标识色按 alpha 混到主题背景上，得到柔和填充色，
 // 避免整块纯色过于刺眼、压过内容。
 func blendOnSurface(mark color.Color, alpha uint8) color.Color {
@@ -149,4 +156,12 @@ func blendOnSurface(mark color.Color, alpha uint8) color.Color {
 		return uint8(v * 255)
 	}
 	return color.NRGBA{R: blend(sr, r), G: blend(sg, g), B: blend(sb, b), A: 0xFF}
+}
+
+// connColorTint 返回标识色对应的淡色底，nil 表示无颜色（调用方按需退回透明）。
+func connColorTint(mark color.Color) color.Color {
+	if mark == nil {
+		return nil
+	}
+	return blendOnSurface(mark, connColorTintAlpha)
 }

@@ -371,8 +371,7 @@ func (mw *MainWindow) openTableInNewTab(connID, dbName, objName string) {
 	mw.refreshAppTabs()
 	idx := len(mw.tabs) - 1
 	mw.tabBar.SelectIndex(idx)
-	mw.activeConnID = connID
-	mw.syncConnSelect()
+	mw.setActiveConn(connID)
 	mw.status.SetText(fmt.Sprintf(tr("正在查询: %s"), sqlText))
 	go mw.runQueryInTab(newTab)
 }

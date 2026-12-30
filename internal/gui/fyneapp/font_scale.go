@@ -8,8 +8,11 @@ import (
 )
 
 // appFontScale 是界面字号的全局缩放系数（相对 Fyne 默认正文 14）。
-// 取 0.9 得约 12.6，SQL 与表格密集界面能一屏显示更多内容。
-const appFontScale float32 = 0.9
+// 取 0.82 得约 11.5，SQL 与表格密集界面能一屏显示更多行与列。
+const appFontScale float32 = 0.82
+
+// appPaddingScale 是控件内边距的全局缩放系数，让工具栏与表格更紧凑。
+const appPaddingScale float32 = 0.85
 
 // dialogBackdropAlpha 是模态对话框遮罩的透明度。
 // Fyne 2.8 默认用纯黑 Shadow 色做遮罩，叠在 light 主题的白底表单上会把整屏压成灰泥色，
@@ -23,8 +26,12 @@ type scaledTheme struct {
 }
 
 func (t scaledTheme) Size(name fyne.ThemeSizeName) float32 {
-	if name == theme.SizeNameText || name == theme.SizeNameCaptionText {
+	switch name {
+	case theme.SizeNameText, theme.SizeNameCaptionText,
+		theme.SizeNameHeadingText, theme.SizeNameSubHeadingText:
 		return t.Theme.Size(name) * appFontScale
+	case theme.SizeNameInnerPadding, theme.SizeNamePadding:
+		return t.Theme.Size(name) * appPaddingScale
 	}
 	return t.Theme.Size(name)
 }

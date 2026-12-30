@@ -40,15 +40,16 @@ meteor-ch-workbench/
 │           ├── connection_error.go   连接失败模态弹窗（红色提示条 + 可复制错误原文）+ 同轮去重记录 connErrShown
 │           ├── query_actions.go     查询执行 / EXPLAIN / 查询设置 / 定时刷新
 │           ├── result_actions.go    单元格编辑待提交 / 筛选 / 结果右键菜单 / SQL 改写
-│           ├── tab_bar.go           自绘标签栏 CustomTabBar + tabBarButton（选中/悬停样式 + 右键菜单 + 标题截断）
+│           ├── tab_bar.go           自绘标签栏 CustomTabBar + tabBarButton（HScroll 横向滚动 + 左右翻页 + 固定新标签按钮 + 选中/悬停/右键菜单 + 14 rune 截断 + 96px 最小宽度）
 │           ├── tab_actions.go       标签新建/重命名/关闭（含批量）/保存/恢复 + 保存 / 打开 SQL 文件 + 表在新标签打开
 │           ├── editor_actions.go    编辑器快捷操作 / 连接选择 / 文件夹排序 / 编辑器显隐切换
 │           ├── result_table.go      Table 包装器：BaseWidget + TableWithHeaders + filteredRows 搜索过滤 + SecondaryTappable 右键菜单 + 列宽真实测量/缓存/双击自适应
 │           ├── result_export.go     ShowFileSave 对话框 + ExportResultTo 直写
 │           ├── connection_dialog.go 连接新建/编辑/删除/测试对话框 + 文件夹新建/编辑对话框
-│           ├── conn_color.go        连接标识色：预设色板、hex 解析、颜色继承计算（连接自身 > 分组）
-│           ├── conn_color_apply.go  执行窗口着色：结果标题色带 / 连接下拉框描边刷新（DBeaver 风格）
-│           ├── color_select.go      颜色选择控件：色块预览 + 预设色板下拉
+│           ├── conn_color.go        连接标识色：预设色板、hex 解析、颜色继承计算（连接自身 > 分组）、淡色底混合
+│           ├── conn_color_apply.go  `setActiveConn` 统一入口 + DBeaver 风格整块着色联动：连接下拉框 / 标签栏 / 结果标题条 / 状态栏连接块 / 树行淡色底
+│           ├── color_select.go      颜色选择控件：预设色板色块直选 + 选中描边 + 当前色预览
+│           ├── entry_theme.go       透明 Select 主题覆写：让连接下拉框透出下层淡色底
 │           ├── tree_wrapper.go      Tree 节点自定义控件：treeNodeWidget（文本/选中/拖拽/单击/双击） + sidebarScroll（持有 Tree 实例实现懒加载替换）
 │           ├── side_panels.go       侧边栏四 Tab：连接 / 历史 / 收藏 / 配置
 │           ├── tabs.go              QueryTab 结构体 + 持久化序列化/反序列化 + looksLikeSelect + appendLimitOffset 辅助
@@ -84,12 +85,12 @@ main.go
 
 ## Fyne GUI 层 (`internal/gui/fyneapp/`)
 
-### main_window.go（约 813 行）及拆分文件
+### main_window.go（约 930 行）及拆分文件
 2026-12-08 将原 2810 行的单文件按职责拆分，同包内直接调用，无行为变化：
 
 | 文件 | 职责 |
 |---|---|
-| `main_window.go` | `MainWindow` 结构体、构造、布局（`fixedWidthLayout` / `ApplyAdaptiveLayout` / `mainSplit` 上下分割 + 编辑器显隐 `onToggleEditor`）、布局记忆（`saveLayout` 退出写回 + 启动时恢复 `userSidebarWidth` / `userSplitOffset`，`lastAutoSplit` 识别手动拖动）、快捷键注册（Ctrl+Enter / Ctrl+D / Ctrl+S / F2）、主菜单（含打开 / 保存 SQL 文件、新标签入口）、语言切换与文案刷新 |
+| `main_window.go` | `MainWindow` 结构体、构造、布局（单行紧凑工具栏：左侧 `HScroll(toolbarActions)` 可滚动 + 右侧固定 `connArea` 连接选择器 → `tabBar` → `mainSplit` 上下分割 + 编辑器显隐 `onToggleEditor` + 编辑器左侧 `editorTopBand` 色条 + 底部状态栏连接色块 `statusConnChip`）、`fixedWidthLayout` / `ApplyAdaptiveLayout`（按窗口高度分档自适应分割比 0.38/0.42/0.48/0.52）、布局记忆（`saveLayout` 退出写回 + 启动时恢复 `userSidebarWidth` / `userSplitOffset`，`lastAutoSplit` 识别手动拖动）、快捷键注册（Ctrl+Enter / Ctrl+D / Ctrl+S / F2）、主菜单（含打开 / 保存 SQL 文件、新标签入口）、语言切换与文案刷新 |
 | `tree_pane.go` | `parseNodeID`、Tree 构建 / 渲染 / 懒加载、连接状态圆点、侧边栏刷新与选中、Tree 右键菜单、单击预览 / 双击表在新标签打开 |
 | `tree_dragdrop.go` | Tree 拖拽排序、放置指示线与文件夹移动 |
 | `sidebar_splitter.go` | `sidebarSplitter`（`desktop.Cursor` 为 HResize）：拖动实时改 `sidebarLayout.width` 并写回 `userSidebarWidth`，DragEnd 定稿 |
@@ -97,7 +98,7 @@ main.go
 | `connection_error.go` | `notifyConnError`（去重后弹窗）、`showConnErrorDialog`（浅红提示条 + 深红标题 + 排查建议 + 96px 滚动错误原文 + 复制 / 关闭按钮）、`resetConnErrorHistory`（按 connID 前缀清理）、`newWrappedText`（canvas 文本手动折行以固定颜色） |
 | `query_actions.go` | `onRunQuery` / `runQueryInTab`、EXPLAIN 多模式、查询设置、定时刷新 |
 | `result_actions.go` | 待提交单元格编辑、多条件筛选、结果右键菜单、`guessTargetTable` |
-| `tab_bar.go` | 自绘标签栏 `CustomTabBar` + `tabBarButton`：选中 / 悬停样式、悬停关闭按钮、标题 18 rune 截断、右键菜单（重命名 / 关闭 / 关闭其他 / 关闭左侧 / 关闭右侧）；替代旧的 `container.AppTabs` |
+| `tab_bar.go` | 自绘标签栏 `CustomTabBar` + `tabBarButton`：`HScroll` 横向滚动标签条 + 左右翻页按钮（`scrollBy` / `updateScrollButtons`）+ 固定「+ 新标签」按钮 + 激活标签自动滚入视口（`ensureActiveVisible`）；选中 / 悬停样式、悬停关闭按钮、标题 14 rune 截断 + 96px 按钮最小宽度（Label 不可开 `Truncation`，否则 Fyne 把 MinSize 压成省略号）、右键菜单（重命名 / 关闭 / 关闭其他 / 关闭左侧 / 关闭右侧）、`SetTint` 按当前连接标识色给整条标签栏与标签页铺淡色底；替代旧的 `container.AppTabs` |
 | `tab_actions.go` | 标签新建 / 重命名 / 关闭（含批量关闭左侧/右侧/其他）/ 保存 / 恢复、`onSaveSQLFile`（Ctrl+S 另存为 .sql）、`syncActiveTabTitle`（自动标题）、`openTableInNewTab` |
 | `editor_actions.go` | 注释 / 清空 / 格式化、连接选择、文件夹与连接排序、`onToggleEditor`（`mainSplit.Offset=0` 隐藏编辑器，按钮在「▲ 隐藏 / ▼ 显示」间切换） |
 | `window_state.go` | `WindowStateTracker` / `WindowState`：无原生回调时用 300ms 轮询识别全屏 / 最大化切换，进入时记下切换前尺寸作为普通窗口尺寸、退出时还原；`saveWindowState` 退出前读取形态与尺寸交给 `main.go` 落盘。`StartMaximized` / `StartFullscreen` 让启动恢复时先等目标形态就位再开始比对，避免过渡态尺寸污染普通尺寸 |
@@ -105,7 +106,7 @@ main.go
 | `window_maximize_windows.go` | `//go:build windows`：动态加载 `user32.dll`，`IsMaximized` 用 `IsZoomed`、`MaximizeWindow` / `RestoreWindow` 用 `ShowWindow(SW_MAXIMIZE / SW_RESTORE)`，经 `driver.WindowsWindowContext` 取 HWND |
 | `window_maximize_darwin.go` | `//go:build darwin`：cgo 调 Cocoa，`[win isZoomed]` / `[win zoom:nil]`，经 `driver.MacWindowContext` 取 NSWindow |
 | `window_maximize_other.go` | `//go:build !windows && !darwin`：Linux 等无统一最大化原语的平台，用 `Resize` 铺满工作区模拟最大化并记录状态 |
-| `font_scale.go` | 全局字号缩放 `scaledTheme`：包裹全局主题仅调整 `SizeNameText` / `SizeNameCaptionText`，保留原颜色与图标；同时下调模态遮罩 `ColorNameOverlayBackground` 透明度 |
+| `font_scale.go` | 全局紧凑主题 `scaledTheme`：正文/标题/辅助字号按 `appFontScale=0.82` 缩放、控件内边距按 `appPaddingScale=0.85` 缩放，保留原颜色与图标；下调模态遮罩 `ColorNameShadow` 透明度；`ApplyFontScale(a)` 幂等安装 |
 | `notice_dialog.go` | 紧凑提示对话框：替代 `dialog.ShowInformation`（其图标与按钮垂直居中重叠、布局难看），单列居中排版 + 统一按钮 |
 | `connection_dialog.go` | 连接新增 / 编辑对话框、连接测试（成功时用 `notice_dialog.go` 的紧凑提示） |
 | `i18n.go` | 界面文案本地化表与 `localizer`，含「已连通 %s:%d」等提示文案 |
@@ -155,7 +156,7 @@ Table 包装器，嵌入 `widget.BaseWidget` + `*widget.Table`，同时实现 `f
 
 ### tree_wrapper.go (0.9 KB)
 Tree 节点自定义控件，绕过 Fyne Tree 无公开选中 API / 节点定制能力受限的问题：
-- `treeNodeWidget`：嵌入 `widget.BaseWidget`，`label` + 左侧状态圆点（`canvas.Circle`，`SetStatusDot` 控制颜色/显隐，连接节点用灰/黄/绿/红）+ 正在加载提示
+- `treeNodeWidget`：嵌入 `widget.BaseWidget`，`label` + 左侧状态圆点（`canvas.Circle`，`SetStatusDot` 控制颜色/显隐，连接节点用灰/黄/绿/红）+ 整行淡色底（`SetRowColor` 设置分组/连接标识色，选中态优先）+ 正在加载提示
   - `onTapped → update`（单击：记录选中 + db/conn 节点 ToggleBranch / tbl/view 仅选中）
   - `onDoubleTapped`（双击：仅 tbl/view，350ms 窗口判定 `isDoubleTapNode`，双击状态随 `SetNodeID` 复位）
   - `TappedSecondary`（右键）→ `onRightClick`
@@ -179,7 +180,8 @@ Tree 节点自定义控件，绕过 Fyne Tree 无公开选中 API / 节点定制
 - `showNew` / `showEdit(connID)` / `showDelete(connID)` / `showNewFolder` / `showEditFolder(folderID)`
 - TestConnection 后端调用 + dialog 显示结果
 - buildEditDialog 抽取的内部实现（showNew/showEdit 共用），2026-12-11 改用 `dialog.NewCustomWithoutButtons` 去掉底部空白按钮区（自定义内容里已有保存 / 测试按钮）
-- 表单字段：Name / Host / Port / Database / Username / Password / Protocol / TLS / 压缩 / Folder 归属
+- 表单字段：Name / Host / Port / Database / Username / Password / Protocol / TLS / 压缩 / Folder 归属 / 标识颜色（色块直选）
+- `showEditFolder` 编辑分组名称与标识颜色；保存后经 `onSaved` 回调刷新侧边栏与执行区着色
 
 ### side_panels.go (6.6 KB)
 侧边栏 AppTabs（四个 TabItem）：
@@ -349,6 +351,10 @@ internal/gui/fyneapp/
   ├── sql_rewrite_test.go            ORDER BY / WHERE / EXPLAIN / 投影裁剪
   ├── ddl_test.go                    ClickHouse DDL 生成
   ├── connection_dialog_test.go      连接编辑字段保留回归
+  ├── conn_color_apply_test.go       选色保存值 / 判空 / 分组改色联动
+  ├── dbeaver_color_test.go          树行整行淡色底 / 标签栏与状态栏联动 / 透明 Select 主题
+  ├── tab_bar_scroll_test.go         标签条横向滚动 / 激活标签自动可见 / 标签文字可见 / 搜索条等高对齐 / setActiveConn 颜色联动
+  ├── font_scale_test.go             全局紧凑主题字号/内边距缩放与遮罩透明度
   ├── i18n_test.go / i18n_multipack_test.go  翻译兜底 / 多语言包注册
   ├── migration_enhance_test.go      定位列唯一判断等迁移增强
   ├── completion_context_test.go     上下文感知补全

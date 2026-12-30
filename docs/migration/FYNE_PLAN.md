@@ -56,7 +56,7 @@ internal/config → JSON 文件读写 (零 GUI)
 | `internal/config/` | 不变（settings.go 12-11 扩展布局字段） | ✅ 保留 |
 | `frontend/` | Wails 前端 | ✅ 已删除（2025-11-27） |
 | `wails.json` | Wails 配置 | ✅ 已删除 |
-| `build/` | Wails 资源 | 🗑 可删除 |
+| `build/` | Wails 资源 | ✅ 已删除 |
 
 ## 3. Fyne 组件映射
 
@@ -278,6 +278,19 @@ internal/config → JSON 文件读写 (零 GUI)
 
 文件：`connection_error.go`（新增）、`connection_actions.go`、`tree_pane.go`、`main_window.go`；`go build` / `go vet` / `go test ./internal/gui/...` 全绿。
 
+### 6.7 分组编辑改色修复（2026-12-31，v10）
+
+用户反馈「分组编辑不能改颜色」：编辑分组修改标识色并保存后，`dist/config/connections.json` 中的分组颜色未变化。
+
+| 问题 | 根因 | 落地 |
+|---|---|---|
+| 下拉色名不可靠 | `colorSelect` 依赖 `widget.Select` 弹出菜单，弹层位置/尺寸与对话框约束耦合，且直接赋值 `Selected` 未 `Refresh()` | 自绘 `colorSwatch` 色块按钮，一排预设色直接点选 + 高亮描边 + 预览色与色名，彻底去掉弹出菜单 |
+| 自定义色被清空 | 色板外 hex 经 `paletteByLabel` 反查返回空，打开编辑窗口即静默清空 | `normalizePaletteHex` 保留合法自定义色；预览区显示原色值，点任意色块即可改色 |
+| 入口不直观 | 分组右键菜单名为「✏️ 重命名分组」 | 改为「✏️ 编辑分组 / 颜色」，并加大分组/连接对话框尺寸容纳色块行 |
+| 英文遗漏 | 「标识颜色」「无」「编辑分组 / 颜色」未入英文包 | 补齐 `zhToEn` 词条 |
+
+文件：`color_select.go`、`connection_dialog.go`、`tree_pane.go`、`i18n.go`；回归测试 `folder_color_dialog_test.go`（真实点击色块 + 保存按钮写回配置、自定义色保留）+ 更新 `conn_color_apply_test.go`；`go build` / `go vet` / `go test -count=1 ./...` 全绿。
+
 ## 7. 回归缺陷（已修复）
 
 **连接编辑丢失协议 / TLS / 压缩设置**：`connection_dialog.go` 的 `buildEditDialog` 保存时构造的
@@ -286,3 +299,35 @@ internal/config → JSON 文件读写 (零 GUI)
 
 **修复（2026-12-06）**：表单补齐协议下拉、安全连接、压缩勾选；保存与测试连接均携带三个字段。
 回归测试见 `connection_dialog_test.go`。
+
+**分组/连接颜色未联动执行区（2026-12-30 修复）**：`refreshSidebar()` 在 `layout()` 之前调用，此时
+`connColorBand` 等着色控件尚未创建，`applyConnColor()` 被整体判空提前返回；`layout()` 完成后又未补调，
+导致启动后已配置的分组/连接颜色不显示。另 `editorTopBand` 虽创建并更新，却从未加入布局，编辑器侧色条永不可见。
+修复：`applyConnColor()` 改为逐控件判空；`layout()` 末尾补调一次；`editorTopBand` 提前创建并接入编辑器左侧。
+回归测试见 `conn_color_apply_test.go`（选色保存值 / 部分控件判空 / 分组改色联动）。
+
+**DBeaver 风格整块着色对齐（2026-12-30）**：上一轮仅做了 4px 竖条与描边，视觉上不像 DBeaver 的成块环境色。
+按 DBeaver 截图重做为整行/整块淡色底（`connColorTintAlpha = 0x38`，选中标签 `0x55`）：
+- `treeNodeWidget.SetRowColor` + `renderNodeText`：分组节点与每个连接节点整行铺淡色底（连接自身色 > 分组继承色），
+  状态圆点继续表示连接状态，选中态优先用主题选中色；`refreshTreeNodeColors()` 供分组改色后重算全部缓存节点。
+- `CustomTabBar.SetTint`：整条标签栏与各标签页铺当前连接淡色底。
+- `colorCard` + `transparentSelectTheme`：连接下拉框自身背景透明，露出下层淡色底，外侧保留实色描边。
+- 底部状态栏新增 `statusConnChip` / `statusConnLabel` 连接色块，随语言切换刷新文案。
+回归测试见 `dbeaver_color_test.go`；`go build` / `go vet` / `go test ./...` 全绿。
+
+**执行区布局与字号紧凑化（2026-12-30）**：对照实机截图，顶部工具栏两行 + 重复窗口标题占垂直空间、默认字号 0.9 仍偏大。
+- `font_scale.go`：`appFontScale` 0.9 → 0.82，标题字号同步缩放，`appPaddingScale = 0.85` 收紧内边距。
+- `main_window.go`：工具栏合并为单行 HBox（执行/停止 + 编辑器操作 + 连接选择），移除窗口标题标签；连接选择器收窄到 144px；
+  `ApplyAdaptiveLayout` 分割比分档下调为 0.38 / 0.42 / 0.48 / 0.52，结果区占比更大（用户手动拖动过的仍走布局记忆）。
+- 回归测试 `font_scale_test.go`；编辑器双层对齐与多光标高亮探针全绿，`go build` / `go vet` / `go test ./...` 全绿。
+
+**标签溢出与颜色联动修复（2026-12-30）**：实机截图反馈标签一多就显示不全、且执行区颜色消失。
+- `tab_bar.go`：标签条改为 `container.NewHScroll(tb.box)` + 左右翻页按钮 + 固定「+ 新标签」按钮；`scrollBy` / `updateScrollButtons` / `ensureActiveVisible` 处理翻页与激活标签自动可见；标题截断 18 → 14 rune。
+- `main_window.go`：单行工具栏改为左侧 `HScroll(toolbarActions)` + 右侧固定 `connArea`，避免连接选择器被挤出窗口。
+- `conn_color_apply.go`：新增 `setActiveConn()` 统一入口，替换所有直接写 `activeConnID` 的位置（侧边栏选中、右键菜单、表预览、历史回填、下拉框、断开连接），确保每次切换都同步下拉框并调用 `applyConnColor()`。
+- 回归测试 `tab_bar_scroll_test.go`（横向滚动 / 激活标签自动可见 / 侧边栏选色联动）；`go build` / `go vet` / `go test ./...` 全绿。
+
+**标签文字与搜索条对齐修复（2026-12-31）**：v8 实机截图显示标签文字缩成「…」、结果区搜索控件上下错位。
+- `tab_bar.go`：撤销 `label.Truncation = fyne.TextTruncateEllipsis`（Fyne 将开启截断的 Label MinSize 宽度压成单字符 + 省略号），改为预截断 14 rune + `bg.SetMinSize(96, 0)`。
+- `main_window.go`：抽取 `resultSearchControls()`，三个搜索控件统一高度、零间距拼成一组，清空按钮改低重要度 `CancelIcon`；状态文字同高，消除错位与零散白框。
+- 回归测试新增 `TestTabBarButtonTextVisible` / `TestResultSearchControlsAligned`。

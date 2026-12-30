@@ -200,8 +200,9 @@ func (mw *MainWindow) treeUpdateNode(id widget.TreeNodeID, branch bool, o fyne.C
 
 func (mw *MainWindow) renderNodeText(id widget.TreeNodeID, node *treeNodeWidget) {
 	kind, parts := parseNodeID(id)
-	// 只有连接节点显示状态圆点，其余节点默认隐藏。
+	// 只有连接节点显示状态圆点，其余节点默认隐藏；整行底色按分组/连接标识色设置。
 	node.SetStatusDot(nil)
+	node.SetRowColor(nil)
 
 	switch kind {
 	case "root":
@@ -211,6 +212,7 @@ func (mw *MainWindow) renderNodeText(id widget.TreeNodeID, node *treeNodeWidget)
 			if f.ID == parts[0] {
 				if mark, ok := parseHexColor(f.Color); ok {
 					node.SetStatusDot(mark)
+					node.SetRowColor(mark)
 				}
 				count := 0
 				for _, c := range mw.connections {
@@ -242,6 +244,10 @@ func (mw *MainWindow) renderNodeText(id widget.TreeNodeID, node *treeNodeWidget)
 					dot = connColorUnknown
 				}
 				node.SetStatusDot(dot)
+				// 连接行整行淡色底：连接自身色优先，否则继承分组色（DBeaver 风格）。
+				if mark, ok := parseHexColor(mw.connColorHex(c.ID)); ok {
+					node.SetRowColor(mark)
+				}
 				node.SetText(c.Name + " (" + c.Host + ")")
 				return
 			}
@@ -294,6 +300,15 @@ func (mw *MainWindow) refreshConnNode(connID string) {
 	}
 	if mw.sidebar != nil {
 		mw.sidebar.RefreshItem(id)
+	}
+}
+
+// refreshTreeNodeColors 在分组/连接颜色变化后重算已缓存树节点的整行淡色底。
+func (mw *MainWindow) refreshTreeNodeColors() {
+	for _, node := range mw.nodeWidgets {
+		if id := node.NodeID(); id != "" {
+			mw.renderNodeText(id, node)
+		}
 	}
 }
 
@@ -515,18 +530,15 @@ func (mw *MainWindow) onSidebarSelected(id widget.TreeNodeID) {
 
 	switch kind {
 	case "conn":
-		mw.activeConnID = parts[0]
-		mw.syncConnSelect()
+		mw.setActiveConn(parts[0])
 		mw.status.SetText(fmt.Sprintf(tr("已选择连接: %s"), mw.connName(mw.activeConnID)))
 		mw.sidebar.Refresh()
 	case "tbl", "view":
-		mw.activeConnID = parts[0]
-		mw.syncConnSelect()
+		mw.setActiveConn(parts[0])
 		mw.status.SetText(fmt.Sprintf(tr("已选择: %s.%s（预览中...）"), parts[1], parts[2]))
 		mw.scheduleTablePreview(id)
 	case "db":
-		mw.activeConnID = parts[0]
-		mw.syncConnSelect()
+		mw.setActiveConn(parts[0])
 		mw.status.SetText(fmt.Sprintf(tr("已选择数据库: %s"), parts[1]))
 	}
 }
@@ -562,7 +574,7 @@ func (mw *MainWindow) onTableDoubleClick(id widget.TreeNodeID) {
 	}
 	kind, parts := parseNodeID(id)
 	if kind == "cluster_node" && len(parts) >= 3 {
-		mw.activeConnID = parts[0]
+		mw.setActiveConn(parts[0])
 		clusterName := parts[1]
 		sqlText := fmt.Sprintf("SELECT * FROM cluster('%s', system.one) LIMIT 100", clusterName)
 		mw.editor.SetText(sqlText)
@@ -684,7 +696,7 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 			items := []*fyne.MenuItem{
 				fyne.NewMenuItem(tr("➕ 新建连接"), func() { mw.connDialog.showNew() }),
 				fyne.NewMenuItem(tr("📁 新建分组"), func() { mw.connDialog.showNewFolder() }),
-				fyne.NewMenuItem(tr("✏️ 重命名分组"), func() { mw.connDialog.showEditFolder(folderID) }),
+				fyne.NewMenuItem(tr("✏️ 编辑分组 / 颜色"), func() { mw.connDialog.showEditFolder(folderID) }),
 				fyne.NewMenuItem(tr("🗑 删除分组"), func() { mw.onDeleteFolder(folderID) }),
 			}
 			if moveUp != nil || moveDown != nil {
@@ -704,18 +716,18 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 			dbName := parts[1]
 			return fyne.NewMenu("",
 				fyne.NewMenuItem(tr("USE 数据库"), func() {
-					mw.activeConnID = connID
+					mw.setActiveConn(connID)
 					mw.editor.SetText(fmt.Sprintf("USE `%s`", dbName))
 					mw.status.SetText(fmt.Sprintf("USE `%s`", dbName))
 				}),
 				fyne.NewMenuItem(tr("查看所有表"), func() {
-					mw.activeConnID = connID
+					mw.setActiveConn(connID)
 					mw.editor.SetText(fmt.Sprintf("SHOW TABLES FROM `%s`", dbName))
 					mw.onRunQuery()
 				}),
 				fyne.NewMenuItemSeparator(),
 				fyne.NewMenuItem(tr("在此数据库创建表..."), func() {
-					mw.activeConnID = connID
+					mw.setActiveConn(connID)
 					mw.showCreateTableDialog(dbName)
 				}),
 			)
@@ -724,7 +736,7 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 				return nil
 			}
 			connID, clusterName, hostName := parts[0], parts[1], parts[2]
-			mw.activeConnID = connID
+			mw.setActiveConn(connID)
 			return fyne.NewMenu("",
 				fyne.NewMenuItem(tr("生成 cluster() 查询"), func() {
 					mw.editor.SetText(fmt.Sprintf("SELECT * FROM cluster('%s', system.one) LIMIT 100", clusterName))
@@ -742,20 +754,20 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 			fullName := fmt.Sprintf("`%s`.`%s`", dbName, tblName)
 			return fyne.NewMenu("",
 				fyne.NewMenuItem("SELECT * LIMIT 100", func() {
-					mw.activeConnID = connID
+					mw.setActiveConn(connID)
 					mw.editor.SetText(fmt.Sprintf("SELECT * FROM %s LIMIT 100", fullName))
 					mw.onRunQuery()
 				}),
 				fyne.NewMenuItem("DESCRIBE TABLE", func() {
-					mw.activeConnID = connID
+					mw.setActiveConn(connID)
 					mw.editor.SetText(fmt.Sprintf("DESCRIBE TABLE %s", fullName))
 				}),
 				fyne.NewMenuItem("SHOW CREATE TABLE", func() {
-					mw.activeConnID = connID
+					mw.setActiveConn(connID)
 					mw.editor.SetText(fmt.Sprintf("SHOW CREATE TABLE %s", fullName))
 				}),
 				fyne.NewMenuItem(tr("编辑表结构..."), func() {
-					mw.activeConnID = connID
+					mw.setActiveConn(connID)
 					mw.showEditTableDialog(dbName, tblName)
 				}),
 				fyne.NewMenuItem("TRUNCATE TABLE ⚠️", func() {
@@ -765,7 +777,7 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 							if !ok {
 								return
 							}
-							mw.activeConnID = connID
+							mw.setActiveConn(connID)
 							mw.editor.SetText(fmt.Sprintf("TRUNCATE TABLE %s", fullName))
 							mw.onRunQuery()
 						}, mw.window)
@@ -779,7 +791,7 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 							if !ok {
 								return
 							}
-							mw.activeConnID = connID
+							mw.setActiveConn(connID)
 							mw.editor.SetText(fmt.Sprintf("DROP TABLE IF EXISTS %s", fullName))
 							mw.onRunQuery()
 						}, mw.window)
@@ -794,16 +806,16 @@ func (mw *MainWindow) onTreeRightClick(id widget.TreeNodeID, pos fyne.Position) 
 			fullName := fmt.Sprintf("`%s`.`%s`", dbName, viewName)
 			return fyne.NewMenu("",
 				fyne.NewMenuItem("SELECT * LIMIT 100", func() {
-					mw.activeConnID = connID
+					mw.setActiveConn(connID)
 					mw.editor.SetText(fmt.Sprintf("SELECT * FROM %s LIMIT 100", fullName))
 					mw.onRunQuery()
 				}),
 				fyne.NewMenuItem("DESCRIBE VIEW", func() {
-					mw.activeConnID = connID
+					mw.setActiveConn(connID)
 					mw.editor.SetText(fmt.Sprintf("DESCRIBE TABLE %s", fullName))
 				}),
 				fyne.NewMenuItem("SHOW CREATE VIEW", func() {
-					mw.activeConnID = connID
+					mw.setActiveConn(connID)
 					mw.editor.SetText(fmt.Sprintf("SHOW CREATE TABLE %s", fullName))
 				}),
 			)

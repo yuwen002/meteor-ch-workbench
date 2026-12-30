@@ -1237,6 +1237,61 @@ P1–P13 已全部收尾，功能面无缺口。本阶段不追新功能，只�
 
 **回归**：新增 `TestSettingsManager_LayoutRoundTrip` / `TestNormalizeSidebarWidth` / `TestNormalizeSplitOffset`；`go build` / `go vet` / `go test ./...` 全绿。该批改动已随 commit `ac01c32` 提交并推送。
 
+### P15-G 分组颜色联动执行区修复（2026-12-30）
+
+| 子项 | 内容 | 状态 |
+|---|---|---|
+| P15-G1 | 初始化时序：`refreshSidebar()` 早于 `layout()`，着色控件未创建导致 `applyConnColor()` 被整体判空跳过；改为逐控件判空，并在 `layout()` 末尾补应用一次，启动时恢复已配置的分组/连接颜色 | ✅ 已完成 |
+| P15-G2 | `editorTopBand` 此前创建并更新但从未进入布局；现提前创建并接入编辑器左侧，与结果区标题色条同步 | ✅ 已完成 |
+| P15-G3 | 回归测试：选色后 `Value()` 正确、部分控件未创建仍更新、分组改色后执行区跟随 | ✅ 已完成 |
+| P15-G4 | DBeaver 风格整块着色：树分组/连接节点整行淡色底（`SetRowColor` + `refreshTreeNodeColors`）、标签栏与标签页淡色底（`CustomTabBar.SetTint`）、连接下拉框淡色底（`transparentSelectTheme`）、底部状态栏连接色块（`statusConnChip`）；分组改色后全界面同步联动 | ✅ 已完成 |
+
+**回归**：`TestColorSelectValueAfterSelection` / `TestApplyConnColorPartialWidgets` / `TestApplyConnColorFolderChanged` + `dbeaver_color_test.go`（树行着色 / 标签栏着色 / 整块联动 / 透明 Select 主题）；`go build` / `go vet` / `go test ./...` 全绿。
+
+### P15-H 执行区布局与字号紧凑化（2026-12-30）
+
+| 子项 | 内容 | 状态 |
+|---|---|---|
+| P15-H1 | 工具栏合并为单行（执行/停止 + 编辑器操作 + 连接选择），去掉重复的窗口标题与冗余行；连接选择器收窄至 144px | ✅ 已完成 |
+| P15-H2 | 全局字号系数 0.9 → 0.82，标题字号同步缩放，控件内边距 0.85 收紧；编辑器双层与结果表列宽自动跟随 | ✅ 已完成 |
+| P15-H3 | 上下分割比自适应分档下调为 0.38 / 0.42 / 0.48 / 0.52，结果区占比更大；用户手动调整仍以布局记忆为准 | ✅ 已完成 |
+
+**回归**：新增 `font_scale_test.go`；编辑器对齐 / 多光标高亮探针全绿，`go build` / `go vet` / `go test ./...` 全绿。
+
+### P15-I 标签溢出与颜色联动修复（2026-12-30）
+
+**问题**：实机截图显示标签一多就被裁切、右侧连接选择器被单行工具栏挤出窗口；侧边栏选中连接/表后树行有颜色，但标签栏 / 结果区 / 状态栏不联动。
+
+| 子项 | 内容 | 状态 |
+|---|---|---|
+| P15-I1 | `CustomTabBar` 改为 `HScroll` 标签条 + 左右翻页按钮 + 固定「+ 新标签」按钮 + 激活标签自动滚入视口；标题截断 18 → 14 rune | ✅ 已完成 |
+| P15-I2 | 单行工具栏左侧操作区可横向滚动，右侧连接选择器与「新建连接」按钮固定可见 | ✅ 已完成 |
+| P15-I3 | 新增 `setActiveConn()` 统一入口，替换全部直接写 `activeConnID` 的调用点，确保每次切换同步下拉框并调用 `applyConnColor()` | ✅ 已完成 |
+
+**回归**：新增 `tab_bar_scroll_test.go`（横向滚动 / 激活标签自动可见 / 侧边栏选色联动）；`go build` / `go vet` / `go test -count=1 ./...` 全绿。
+
+### P15-J 标签文字与搜索条对齐修复（2026-12-31）
+
+| 子项 | 内容 | 状态 |
+|---|---|---|
+| P15-J1 | 撤销标签 Label 的 `TextTruncateEllipsis`（MinSize 被压成省略号导致文字消失），改为 14 rune 预截断 + 96px 最小按钮宽度 | ✅ 已完成 |
+| P15-J2 | 抽取 `resultSearchControls()`：搜索输入 / 范围下拉 / 清空按钮统一高度零间距拼组，清空改低重要度图标按钮，与标题、状态文字同高对齐 | ✅ 已完成 |
+
+**回归**：新增 `TestTabBarButtonTextVisible` / `TestResultSearchControlsAligned`；`go build` / `go vet` / `go test -count=1 ./...` 全绿。
+
+### P15-K 分组编辑改色修复（2026-12-31，v10）
+
+**问题**：v9 实机反馈「分组编辑不能改颜色」；`dist/config/connections.json` 中分组「开发」颜色仍停留在旧值 `#D93025`。
+
+| 子项 | 内容 | 状态 |
+|---|---|---|
+| P15-K1 | `color_select.go` 自绘 `colorSwatch` 色块按钮，一排预设色直接点选 + 选中描边 + 当前色预览/色名，替代依赖弹出菜单的 `widget.Select` | ✅ 已完成 |
+| P15-K2 | 色板外自定义色值原样保留（不再被 `paletteByLabel` 反查清空），点任意色块即可改色 | ✅ 已完成 |
+| P15-K3 | 分组右键菜单「✏️ 重命名分组」→「✏️ 编辑分组 / 颜色」；加大分组/连接对话框尺寸；补「标识颜色」「无」「编辑分组 / 颜色」英文词条 | ✅ 已完成 |
+| P15-K4 | 保存后 `onSaved` 触发 `refreshSidebar` + `applyConnColor`，分组行、组内连接继承色、标签栏、连接下拉框、结果标题条、编辑器侧色条、状态栏色块同步刷新 | ✅ 已完成 |
+
+**回归**：新增 `folder_color_dialog_test.go`（真实点击色块 + 保存按钮写回配置、自定义色保留）、更新 `conn_color_apply_test.go`；`go build` / `go vet` / `go test -count=1 ./...` 全绿；打包 `dist/meteor-ch-workbench-2026-12-31-v10.zip`。
+
 ---
 
 ## 明确不做

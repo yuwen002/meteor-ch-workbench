@@ -61,7 +61,7 @@ func (mw *MainWindow) onDisconnectConn(connID string) {
 	mw.resetConnErrorHistory(connID)
 	mw.setConnState(connID, connStateUnknown)
 	if mw.activeConnID == connID {
-		mw.activeConnID = ""
+		mw.setActiveConn("")
 	}
 	mw.refreshSidebar()
 	if mw.sidebar != nil {

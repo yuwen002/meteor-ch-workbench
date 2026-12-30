@@ -12,6 +12,7 @@ import (
 	"fyne.io/fyne/v2/container"
 	"fyne.io/fyne/v2/dialog"
 	"fyne.io/fyne/v2/layout"
+	"fyne.io/fyne/v2/theme"
 	"fyne.io/fyne/v2/widget"
 	"github.com/yuwen002/meteor-ch-workbench/internal/clickhouse"
 	"github.com/yuwen002/meteor-ch-workbench/internal/config"
@@ -117,11 +118,13 @@ type MainWindow struct {
 	connSelect   *widget.Select
 
 	// 连接标识色（DBeaver 风格）：当前激活连接的最终色（连接自身 > 所属分组）
-	// 会实时反映到连接下拉框描边与结果区标题色带，用于一眼区分生产/测试等环境。
-	connColorBand *colorBand
-	connSelectCard *canvas.Rectangle
-	editorTopBand *colorBand
-	resultHeaderBG *canvas.Rectangle
+	// 联动连接树整行、标签栏、连接下拉框、结果标题条与底部状态栏连接块。
+	connColorBand   *colorBand
+	connSelectCard  *canvas.Rectangle
+	editorTopBand   *colorBand
+	resultHeaderBG  *canvas.Rectangle
+	statusConnChip  *canvas.Rectangle
+	statusConnLabel *widget.Label
 
 	editorHidden    bool
 	editorSplitOff  float64
@@ -521,10 +524,11 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 	mw.connSelect = connSelect
 	mw.syncConnSelect()
 
-	card, connSelectBox := colorCard(connSelect)
-	card.SetMinSize(fyne.NewSize(160, 0))
+	card, connSelectBox := colorCard(container.NewThemeOverride(connSelect,
+		transparentSelectTheme{Theme: fyne.CurrentApp().Settings().Theme()}))
+	card.SetMinSize(fyne.NewSize(136, 0))
 	mw.connSelectCard = card
-	connSelectBox.Resize(fyne.NewSize(168, connSelect.MinSize().Height))
+	connSelectBox.Resize(fyne.NewSize(144, connSelect.MinSize().Height))
 
 	mw.editorToggleBtn = widget.NewButton(mw.tr.HideEditor, mw.onToggleEditor)
 	mw.addLocalizer(func() {
@@ -536,27 +540,31 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 	})
 	editorToggle := mw.editorToggleBtn
 
-	toolbar := container.NewVBox(
-		container.NewHBox(
-			runBtn, stopBtn,
-			layout.NewSpacer(),
-			widget.NewLabelWithStyle("Meteor CH Workbench", fyne.TextAlignTrailing, fyne.TextStyle{Bold: true}),
-		),
-		container.NewHBox(
-			locBtn(func(t langStrings) string { return t.Comment }, mw.onToggleComment),
-			locBtn(func(t langStrings) string { return t.Clear }, mw.onClearEditor),
-			locBtn(func(t langStrings) string { return t.Format }, mw.onFormatSQL),
-			locBtn(func(t langStrings) string { return t.OpenSQL }, mw.onOpenSQLFile),
-			locBtn(func(t langStrings) string { return t.SaveSQL }, mw.onSaveSQLFile),
-			editorToggle,
-			layout.NewSpacer(),
-			locLabel(func(t langStrings) string { return t.ConnLabel }), connSelectBox,
-			locBtn(func(t langStrings) string { return t.NewConnShort }, mw.onNewConnection),
-		),
+	// 单行工具栏（DBeaver 风格）：左侧执行/编辑器操作可横向滚动，
+	// 右侧连接选择器与新建连接按钮固定可见，窄窗口下不会被挤出屏幕。
+	toolbarActions := container.NewHBox(
+		runBtn, stopBtn,
+		widget.NewSeparator(),
+		locBtn(func(t langStrings) string { return t.Comment }, mw.onToggleComment),
+		locBtn(func(t langStrings) string { return t.Clear }, mw.onClearEditor),
+		locBtn(func(t langStrings) string { return t.Format }, mw.onFormatSQL),
+		locBtn(func(t langStrings) string { return t.OpenSQL }, mw.onOpenSQLFile),
+		locBtn(func(t langStrings) string { return t.SaveSQL }, mw.onSaveSQLFile),
+		editorToggle,
 	)
+	connArea := container.NewHBox(
+		locLabel(func(t langStrings) string { return t.ConnLabel }), connSelectBox,
+		locBtn(func(t langStrings) string { return t.NewConnShort }, mw.onNewConnection),
+	)
+	toolbar := container.NewPadded(container.NewBorder(
+		nil, nil, nil, connArea, container.NewHScroll(toolbarActions),
+	))
 
+	// 编辑器左侧色条与结果区标题色条联动；必须在 editorBox 构造前创建，
+	// 否则该色条只会被更新、永远不会进入布局。
+	mw.editorTopBand = newColorBand()
 	editorBox := container.NewBorder(
-		nil, nil, nil, nil,
+		nil, nil, mw.editorTopBand.Object(), nil,
 		mw.editor.EditorObject(),
 	)
 
@@ -642,13 +650,6 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 	}
 	searchEntry.Validator = nil
 
-	clearSearchBtn := widget.NewButton("✕", func() {
-		searchEntry.SetText("")
-		mw.resultTable.SetSearch("")
-		mw.updateStatus()
-	})
-	searchBox := container.NewGridWrap(fyne.NewSize(200, searchEntry.MinSize().Height), searchEntry)
-
 	// 单列搜索范围：首次为「全列」，结果就绪后动态填充列名。
 	mw.searchScope = widget.NewSelect([]string{tr("全列")}, func(label string) {
 		col := -1
@@ -664,7 +665,18 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 		mw.updateStatus()
 	})
 	mw.searchScope.Selected = tr("全列")
-	mw.searchScopeBox = container.NewGridWrap(fyne.NewSize(120, mw.searchScope.MinSize().Height), mw.searchScope)
+
+	clearSearchBtn := widget.NewButtonWithIcon("", theme.CancelIcon(), func() {
+		searchEntry.SetText("")
+		mw.resultTable.SetSearch("")
+		mw.updateStatus()
+	})
+	clearSearchBtn.Importance = widget.LowImportance
+
+	// 三个控件统一高度并零间距拼成一组，避免各自 MinSize 高度不同导致上下错位，
+	// 也避免白色方框在着色标题条上散落得零碎难看。
+	searchControls, ctrlH := resultSearchControls(searchEntry, mw.searchScope, clearSearchBtn)
+	mw.searchScopeBox = searchControls.Objects[1].(*fyne.Container)
 	// 语言切换后重建「全列」选项（若已有结果则保留列名列表）
 	mw.addLocalizer(func() {
 		if mw.searchScope == nil {
@@ -695,10 +707,10 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 		container.NewHBox(
 			locLabel(func(t langStrings) string { return t.Results }),
 			layout.NewSpacer(),
-			locLabel(func(t langStrings) string { return t.Search }), searchBox, mw.searchScopeBox, clearSearchBtn,
+			locLabel(func(t langStrings) string { return t.Search }), searchControls,
 			layout.NewSpacer(),
 			// 状态文字单独限宽：过长内容在自身内部省略，不能把右侧按钮挤出窗口。
-			container.NewGridWrap(fyne.NewSize(240, mw.status.MinSize().Height), mw.status),
+			container.NewGridWrap(fyne.NewSize(240, ctrlH), mw.status),
 		),
 		container.NewHBox(
 			paging,
@@ -715,7 +727,6 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 	// 结果区标题条：叠一层随连接着色的淡色底 + 左侧实色竖条，DBeaver 风格的环境标识。
 	mw.resultHeaderBG = canvas.NewRectangle(nil)
 	mw.connColorBand = newColorBand()
-	mw.editorTopBand = newColorBand()
 	resultHeader := container.NewStack(
 		mw.resultHeaderBG,
 		container.NewBorder(nil, nil, mw.connColorBand.Object(), nil, resultHeaderInner),
@@ -789,7 +800,7 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 	)
 
 	mainSplit := container.NewVSplit(editorBox, resultBox)
-	mainSplit.Offset = 0.55
+	mainSplit.Offset = 0.48
 
 	topInner := container.NewBorder(mw.tabBar, nil, nil, nil, mainSplit)
 	center := container.NewBorder(toolbar, nil, nil, nil, topInner)
@@ -801,8 +812,44 @@ func (mw *MainWindow) layout() fyne.CanvasObject {
 	sideArea := container.NewHBox(mw.sidebarBox, mw.sidebarSplitter)
 	split := container.NewBorder(nil, nil, sideArea, nil, center)
 
+	// 底部状态栏连接色块（DBeaver 风格）：左下角显示当前连接名与标识色，
+	// 只给色块本身铺淡色底，右侧留白保持状态栏清爽。
+	mw.statusConnChip = canvas.NewRectangle(nil)
+	mw.statusConnChip.CornerRadius = 2
+	mw.statusConnLabel = widget.NewLabel("")
+	mw.statusConnLabel.Truncation = fyne.TextTruncateEllipsis
+	mw.addLocalizer(func() {
+		if mw.statusConnLabel == nil {
+			return
+		}
+		name := mw.connNameByID(mw.activeConnID)
+		if name == "" {
+			name = tr("未选择连接")
+		}
+		mw.statusConnLabel.SetText(name)
+	})
+	statusConnBox := container.NewStack(
+		mw.statusConnChip,
+		container.NewPadded(mw.statusConnLabel),
+	)
+	root := container.NewBorder(nil, container.NewHBox(statusConnBox, layout.NewSpacer()), nil, nil, split)
+
 	mw.mainSplit = mainSplit
-	return split
+	// refreshSidebar 在 layout 之前执行，那时着色控件尚未创建；
+	// 所有控件就位后补应用一次，确保启动时恢复已配置的连接/分组颜色。
+	mw.applyConnColor()
+	return root
+}
+
+// resultSearchControls 把搜索输入、范围下拉与清空按钮统一高度、零间距拼成一组，
+// 返回该组控件与统一高度，供结果标题条对齐其它元素使用。
+func resultSearchControls(searchEntry *widget.Entry, scope *widget.Select, clearBtn *widget.Button) (*fyne.Container, float32) {
+	ctrlH := fyne.Max(searchEntry.MinSize().Height, scope.MinSize().Height)
+	ctrlH = fyne.Max(ctrlH, clearBtn.MinSize().Height)
+	searchBox := container.NewGridWrap(fyne.NewSize(180, ctrlH), searchEntry)
+	scopeBox := container.NewGridWrap(fyne.NewSize(96, ctrlH), scope)
+	clearBox := container.NewGridWrap(fyne.NewSize(ctrlH, ctrlH), clearBtn)
+	return container.New(layout.NewCustomPaddedHBoxLayout(0), searchBox, scopeBox, clearBox), ctrlH
 }
 
 type fixedWidthLayout struct {
@@ -863,13 +910,13 @@ func (mw *MainWindow) ApplyAdaptiveLayout() {
 		var splitOffset float64
 		switch {
 		case canvasSize.Height < 560:
-			splitOffset = 0.42
+			splitOffset = 0.38
 		case canvasSize.Height < 720:
-			splitOffset = 0.48
+			splitOffset = 0.42
 		case canvasSize.Height < 900:
-			splitOffset = 0.55
+			splitOffset = 0.48
 		default:
-			splitOffset = 0.60
+			splitOffset = 0.52
 		}
 		// 若当前实际分割比与上次自适应值不同，说明用户手动拖动了分割条，记录下来不再覆盖。
 		if mw.lastAutoSplit > 0 && math.Abs(mw.mainSplit.Offset-mw.lastAutoSplit) > 0.001 {

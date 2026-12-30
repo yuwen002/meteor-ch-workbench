@@ -40,6 +40,7 @@ type treeNodeWidget struct {
 	dot            *canvas.Circle
 	dotVisible     bool
 	dotColor       color.Color
+	rowColor       color.Color // 连接/分组标识色，渲染为整行淡色底（DBeaver 风格）
 }
 
 func newTreeNodeWidget(onRightClick func(widget.TreeNodeID, fyne.Position), onTapped func(widget.TreeNodeID), onDoubleTapped func(widget.TreeNodeID), onDrop func(widget.TreeNodeID, fyne.Position), onDragMove func(widget.TreeNodeID, fyne.Position)) *treeNodeWidget {
@@ -74,6 +75,15 @@ func (n *treeNodeWidget) SetStatusDot(col color.Color) {
 		n.dot.FillColor = col
 		n.dot.Show()
 	}
+	n.Refresh()
+}
+
+// SetRowColor 设置整行淡色底的标识色，传 nil 表示不着色。
+func (n *treeNodeWidget) SetRowColor(col color.Color) {
+	if n.rowColor == col {
+		return
+	}
+	n.rowColor = col
 	n.Refresh()
 }
 
@@ -253,6 +263,9 @@ func (r *treeNodeRenderer) Refresh() {
 	pad := theme.Padding()
 	if r.node.selected {
 		r.bg.FillColor = theme.Color(theme.ColorNameSelection)
+		r.bg.Show()
+	} else if r.node.rowColor != nil {
+		r.bg.FillColor = connColorTint(r.node.rowColor)
 		r.bg.Show()
 	} else {
 		r.bg.FillColor = color.Transparent

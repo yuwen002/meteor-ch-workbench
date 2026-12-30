@@ -23,8 +23,8 @@ func TestNewColorSelect(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.名称, func(t *testing.T) {
 			cs := newColorSelect(c.hex)
-			if cs.sel.Selected != c.期望选中 {
-				t.Fatalf("选中项 = %q, want %q", cs.sel.Selected, c.期望选中)
+			if cs.label.Text != c.期望选中 {
+				t.Fatalf("选中项 = %q, want %q", cs.label.Text, c.期望选中)
 			}
 		})
 	}
@@ -32,16 +32,16 @@ func TestNewColorSelect(t *testing.T) {
 
 func TestColorSelectSwatch(t *testing.T) {
 	cs := newColorSelect("#2ea043")
-	if got := cs.swatch.FillColor; got != color.Color(connPalette[4].Color) {
-		t.Fatalf("初始色块应为预设绿，实际 %v", got)
+	if got := cs.preview.FillColor; got != color.Color(connPalette[4].Color) {
+		t.Fatalf("初始预览色块应为预设绿，实际 %v", got)
 	}
-	cs.applySwatch("#D93025")
-	if got := cs.swatch.FillColor; got != color.Color(connPalette[1].Color) {
-		t.Fatalf("applySwatch 后色块应为红，实际 %v", got)
+	cs.set("#D93025")
+	if got := cs.preview.FillColor; got != color.Color(connPalette[1].Color) {
+		t.Fatalf("set 后预览色块应为红，实际 %v", got)
 	}
-	cs.applySwatch("")
-	if cs.swatch.FillColor != nil {
-		t.Fatalf("空色值应清空色块，实际 %v", cs.swatch.FillColor)
+	cs.set("")
+	if cs.preview.FillColor != nil {
+		t.Fatalf("空色值应清空预览色块，实际 %v", cs.preview.FillColor)
 	}
 }
 
@@ -49,7 +49,7 @@ func TestColorSelectObject(t *testing.T) {
 	cs := newColorSelect("#D93025")
 	obj := cs.Object()
 	if len(cs.bar.Objects) != 2 {
-		t.Fatalf("控件应为色块 + 下拉两层，实际 %d 层", len(cs.bar.Objects))
+		t.Fatalf("控件应为色块行 + 预览行两层，实际 %d 层", len(cs.bar.Objects))
 	}
 	if obj != fyne.CanvasObject(cs.bar) {
 		t.Fatalf("Object() 应直接返回色块所在容器")
@@ -158,5 +158,63 @@ func TestApplyConnColorStrokeSwitch(t *testing.T) {
 	mw.applyConnColor()
 	if mw.connSelectCard.StrokeWidth != 1 {
 		t.Fatalf("清除颜色后描边宽度应退回 1，实际 %v", mw.connSelectCard.StrokeWidth)
+	}
+}
+
+// TestColorSelectValueAfterSelection 验证用户点击色块后，保存回调能读到正确色值。
+func TestColorSelectValueAfterSelection(t *testing.T) {
+	cs := newColorSelect("")
+	cs.swatches[1].Tapped(nil)
+	if got := cs.Value(); got != "#D93025" {
+		t.Fatalf("选红后 Value = %q, want #D93025", got)
+	}
+	cs.swatches[0].Tapped(nil)
+	if got := cs.Value(); got != "" {
+		t.Fatalf("选无后 Value = %q, want 空串", got)
+	}
+}
+
+// TestApplyConnColorPartialWidgets 验证初始化时序下 connColorBand 尚未创建时，
+// 连接下拉框与结果标题仍能更新，不能被整体判空提前阻断。
+func TestApplyConnColorPartialWidgets(t *testing.T) {
+	mw := &MainWindow{
+		connections:    []config.Connection{{ID: "c1", Color: "#D93025"}},
+		activeConnID:   "c1",
+		connSelectCard: canvas.NewRectangle(nil),
+		resultHeaderBG: canvas.NewRectangle(nil),
+	}
+	mw.applyConnColor()
+	if mw.connSelectCard.StrokeWidth != 2 {
+		t.Fatalf("connColorBand 为 nil 时连接下拉框仍应描边，实际宽度 %v", mw.connSelectCard.StrokeWidth)
+	}
+	if mw.resultHeaderBG.FillColor == color.Color(color.Transparent) {
+		t.Fatal("connColorBand 为 nil 时结果标题仍应有着色")
+	}
+}
+
+// TestApplyConnColorFolderChanged 验证分组颜色修改并 refreshSidebar 重新应用后，
+// 执行区颜色跟随变化（连接自身未设色时继承分组色）。
+func TestApplyConnColorFolderChanged(t *testing.T) {
+	mw := &MainWindow{
+		connections:    []config.Connection{{ID: "c1", FolderID: "f1"}},
+		folders:        []config.Folder{{ID: "f1", Color: "#2EA043"}},
+		activeConnID:   "c1",
+		connColorBand:  newColorBand(),
+		editorTopBand:  newColorBand(),
+		connSelectCard: canvas.NewRectangle(nil),
+		resultHeaderBG: canvas.NewRectangle(nil),
+	}
+	mw.applyConnColor()
+	if got := mw.connColorBand.rect.FillColor; got != color.Color(connPalette[4].Color) {
+		t.Fatalf("初始应继承分组绿，实际 %v", got)
+	}
+
+	mw.folders[0].Color = "#D93025"
+	mw.applyConnColor()
+	if got := mw.connColorBand.rect.FillColor; got != color.Color(connPalette[1].Color) {
+		t.Fatalf("分组改红后执行区应跟随变红，实际 %v", got)
+	}
+	if got := mw.editorTopBand.rect.FillColor; got != color.Color(connPalette[1].Color) {
+		t.Fatalf("编辑器色条应跟随分组改色，实际 %v", got)
 	}
 }

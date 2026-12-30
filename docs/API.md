@@ -1,7 +1,7 @@
 # API Reference
 
-后端 `internal/app.App` 暴露的公开方法。**纯 Go API**，无前端绑定层。
-Fyne GUI 层通过 `fyneapp.Backend()` 全局单例直接调用：
+后端 `internal/app.App` 暴露的公开方法。**纯 Go API**，无额外绑定层；Fyne GUI 层通过 `fyneapp.Backend()` 全局单例直接调用：
+下文结构块以 TypeScript interface 语法描述 JSON 字段形状（仅作数据契约说明，项目已无 TS 代码）。
 
 ```go
 app := Backend()
@@ -18,7 +18,6 @@ result, err := app.Query(connID, sql, queryID)
 | | |
 |---|---|
 | Go | `func (a *App) GetAll() (*config.DataFile, error)` |
-| TS | `api.GetAll(): Promise<DataFile>` |
 | 返回 | `{ folders: Folder[], connections: Connection[] }` |
 
 ---
@@ -29,7 +28,6 @@ result, err := app.Query(connID, sql, queryID)
 | | |
 |---|---|
 | Go | `func (a *App) GetConnections() ([]config.Connection, error)` |
-| TS | `api.GetConnections(): Promise<Connection[]>` |
 
 ---
 
@@ -39,7 +37,6 @@ result, err := app.Query(connID, sql, queryID)
 | | |
 |---|---|
 | Go | `func (a *App) GetConnection(id string) (*config.Connection, error)` |
-| TS | `api.GetConnection(id: string): Promise<Connection>` |
 | 参数 | `id` — 连接 ID |
 
 ---
@@ -50,7 +47,6 @@ result, err := app.Query(connID, sql, queryID)
 | | |
 |---|---|
 | Go | `func (a *App) SaveConnection(conn config.Connection) error` |
-| TS | `api.SaveConnection(conn: Connection): Promise<void>` |
 
 Connection 结构：
 ```ts
@@ -78,7 +74,6 @@ interface Connection {
 | | |
 |---|---|
 | Go | `func (a *App) DeleteConnection(id string) error` |
-| TS | `api.DeleteConnection(id: string): Promise<void>` |
 
 ---
 
@@ -88,7 +83,6 @@ interface Connection {
 | | |
 |---|---|
 | Go | `func (a *App) TestConnection(conn config.Connection) error` |
-| TS | `api.TestConnection(conn: Connection): Promise<void>` |
 | 失败 | 返回 error，消息直接展示给用户 |
 
 ---
@@ -99,9 +93,8 @@ interface Connection {
 | | |
 |---|---|
 | Go | `func (a *App) Disconnect(connectionID string)` |
-| TS | `api.Disconnect(connectionID: string): Promise<void>` |
 
-> 断开后仍在途的查询会立即以 `QueryResult.error = "查询已取消"` 返回，而非驱动层原始报错。前端若收到 `connection closed` / `EOF` 类错误，应提示「连接已断开」并提供重连入口。
+> 断开后仍在途的查询会立即以 `QueryResult.error = "查询已取消"` 返回，而非驱动层原始报错。GUI 层若收到 `connection closed` / `EOF` 类错误，应提示「连接已断开」并提供重连入口。
 
 ---
 
@@ -113,7 +106,6 @@ interface Connection {
 | | |
 |---|---|
 | Go | `func (a *App) GetFolders() ([]config.Folder, error)` |
-| TS | `api.GetFolders(): Promise<Folder[]>` |
 
 Folder 结构：
 ```ts
@@ -134,7 +126,6 @@ interface Folder {
 | | |
 |---|---|
 | Go | `func (a *App) SaveFolder(f config.Folder) error` |
-| TS | `api.SaveFolder(folder: Folder): Promise<void>` |
 
 ---
 
@@ -144,7 +135,6 @@ interface Folder {
 | | |
 |---|---|
 | Go | `func (a *App) DeleteFolder(id string) error` |
-| TS | `api.DeleteFolder(id: string): Promise<void>` |
 
 ---
 
@@ -154,7 +144,6 @@ interface Folder {
 | | |
 |---|---|
 | Go | `func (a *App) ReorderFolders(ids []string) error` |
-| TS | `api.ReorderFolders(ids: string[]): Promise<void>` |
 | 参数 | `ids` — 新的分组 ID 顺序数组 |
 
 ---
@@ -165,7 +154,6 @@ interface Folder {
 | | |
 |---|---|
 | Go | `func (a *App) ReorderConnections(ids []string) error` |
-| TS | `api.ReorderConnections(ids: string[]): Promise<void>` |
 | 参数 | `ids` — 新的连接 ID 顺序数组 |
 
 ---
@@ -178,17 +166,15 @@ interface Folder {
 | | |
 |---|---|
 | Go | `func (a *App) ExportConfig() (string, error)` |
-| TS | `api.ExportConfig(): Promise<string>` |
 
 ---
 
 ### GetExportFormats()
-返回支持的导出格式列表，前端据此动态渲染格式选择。
+返回支持的导出格式列表，GUI 层据此动态渲染格式选择。
 
 | | |
 |---|---|
 | Go | `func (a *App) GetExportFormats() []config.ExportFormat` |
-| TS | `api.GetExportFormats(): Promise<ExportFormat[]>` |
 | 返回 | `ExportFormat{ id, name, extension, mime, description }[]` |
 
 当前支持：`json` / `yaml` / `csv` / `dsn` / `dbeaver`。
@@ -201,21 +187,19 @@ interface Folder {
 | | |
 |---|---|
 | Go | `func (a *App) ExportConfigByFormat(format string, includePassword bool) (string, string, error)` |
-| TS | `api.ExportConfigByFormat(format: string, includePassword: bool): Promise<[string, string]>` |
 | 参数 | `includePassword` — false 时清空所有密码（脱敏） |
 
 > **注意**：脱敏只影响导出内容，不会修改内存中的真实配置（`sanitize` 做了深拷贝）。
 
 ---
 
-### SaveExportAs(format, includePassword)
-弹出系统「另存为」对话框，把配置写入用户选择的路径。
+### WriteExportToPath(format, includePassword, path)
+按指定格式把配置文本写入给定路径（由 GUI 层弹「另存为」对话框选定路径后调用）。
 
 | | |
 |---|---|
-| Go | `func (a *App) SaveExportAs(format string, includePassword bool) (string, error)` |
-| TS | `api.SaveExportAs(format: string, includePassword: bool): Promise<string>` |
-| 返回 | 实际写入的文件路径（用户取消时为空） |
+| Go | `func (a *App) WriteExportToPath(format string, includePassword bool, path string) error` |
+| 参数 | `includePassword` 为 false 时导出脱敏配置 |
 
 ---
 
@@ -225,7 +209,6 @@ interface Folder {
 | | |
 |---|---|
 | Go | `func (a *App) ImportConfig(raw string) error` |
-| TS | `api.ImportConfig(raw: string): Promise<void>` |
 
 ---
 
@@ -235,20 +218,18 @@ interface Folder {
 | | |
 |---|---|
 | Go | `func (a *App) GetImportFormats() []config.ImportFormat` |
-| TS | `api.GetImportFormats(): Promise<ImportFormat[]>` |
 
 当前支持：`json`（含 DBeaver 结构）/ `yaml` / `csv` / `dsn`。
 
 ---
 
-### PickImportFile()
-弹出系统「打开文件」对话框，返回用户选中文件的**内容**与文件名。
+### ReadFile(path)
+读取本地文件内容并返回文件名（由 GUI 层弹「打开文件」对话框选定路径后调用）。
 
 | | |
 |---|---|
-| Go | `func (a *App) PickImportFile() (string, string, error)` |
-| TS | `api.PickImportFile(): Promise<[string, string]>` |
-| 返回 | `[文件内容, 文件路径]`（用户取消时均为空） |
+| Go | `func (a *App) ReadFile(path string) (string, string, error)` |
+| 返回 | `[文件内容, 文件名]` |
 
 ---
 
@@ -258,7 +239,6 @@ interface Folder {
 | | |
 |---|---|
 | Go | `func (a *App) ImportConfigWithOptions(raw string, opts config.ImportOptions) (config.ImportResult, error)` |
-| TS | `api.ImportConfigWithOptions(raw: string, opts: ImportOptions): Promise<ImportResult>` |
 
 ImportResult 结构：
 ```ts
@@ -284,15 +264,14 @@ interface ImportResult {
 | | |
 |---|---|
 | Go | `func (a *App) Query(connectionID, sql, queryID string) (*clickhouse.QueryResult, error)` |
-| TS | `api.Query(connectionID: string, sql: string, queryID: string): Promise<QueryResult>` |
 
-`queryID` 由前端生成（`crypto.randomUUID()`），用于支持主动取消。传空字符串表示不可取消。
+`queryID` 由 GUI 层生成（`fmt.Sprintf("q-%d", time.Now().UnixNano())`，见 `query_actions.go`），用于支持主动取消。传空字符串表示不可取消。
 
 QueryResult 结构：
 ```ts
 interface QueryResult {
   columns: ColumnInfo[] // 列信息列表，每项含 name / type / comment / is_primary / has_default
-  rows: any[][] | null  // 数据行；0 行时后端返回 []（旧版本可能为 null，前端按可空处理）
+  rows: any[][] | null  // 数据行；0 行时后端返回 []（旧版本可能为 null，GUI 层按可空处理）
   row_count: number     // 总行数
   elapsed_ms: number    // 执行耗时
   truncated: boolean    // 是否因超过行数上限被截断
@@ -301,13 +280,13 @@ interface QueryResult {
 }
 ```
 
-> **设计说明**：SQL 执行失败时 Go 返回的 `error` 为 nil，错误信息放在 `QueryResult.error` 里。这样前端能正常渲染结果面板并在面板内展示错误文本，而不是当作网络级异常处理。
+> **设计说明**：SQL 执行失败时 Go 返回的 `error` 为 nil，错误信息放在 `QueryResult.error` 里。这样 GUI 层能正常渲染结果面板并在面板内展示错误文本，而不是当作网络级异常处理。
 
-> **大结果保护**：`Query` 的行数上限取自 `settings.json` 的 `query_row_limit`（见 `GetSettings` / `SaveSettings`），未配置时退回 `DefaultQueryRowLimit = 50000`；`query_row_limit = 0` 表示不限制。超出上限的部分被丢弃并置 `truncated = true`，前端在结果面板提示用户。这样避免一次性把巨量数据传给前端导致界面卡死。
+> **大结果保护**：`Query` 的行数上限取自 `settings.json` 的 `query_row_limit`（见 `GetSettings` / `SaveSettings`），未配置时退回 `DefaultQueryRowLimit = 50000`；`query_row_limit = 0` 表示不限制。超出上限的部分被丢弃并置 `truncated = true`，GUI 层在结果面板提示用户。这样避免一次性把巨量数据传给 GUI 层导致界面卡死。
 
 > **实现要点**：服务层提供 `QueryWithLimit` 接收显式上限，`Query` 委托给它并传 `DefaultQueryRowLimit` 保持向后兼容；`rowLimit <= 0` 一律退回默认值（「不限制」仍由 `scanRows` 的 `limit = 0` 语义表达，不会误判为默认）。
 
-> **取消行为**：查询执行期间调用 `CancelQuery(queryID)`，本次查询立即返回，`QueryResult.error = "查询已取消"`，已读取的部分行被丢弃（`rows` 为空）。前端据此用灰色提示条而非红色错误条展示。
+> **取消行为**：查询执行期间调用 `CancelQuery(queryID)`，本次查询立即返回，`QueryResult.error = "查询已取消"`，已读取的部分行被丢弃（`rows` 为空）。GUI 层据此用灰色提示条而非红色错误条展示。
 
 ---
 
@@ -317,11 +296,10 @@ interface QueryResult {
 | | |
 |---|---|
 | Go | `func (a *App) CancelQuery(queryID string) bool` |
-| TS | `api.CancelQuery(queryID: string): Promise<boolean>` |
 
-返回值：`true` 表示该查询确实正在运行并已被取消；`false` 表示查询已结束或 ID 不存在，前端应静默忽略。
+返回值：`true` 表示该查询确实正在运行并已被取消；`false` 表示查询已结束或 ID 不存在，GUI 层应静默忽略。
 
-> **实现要点**：后端 `Service` 维护 `running map[string]context.CancelFunc`。`Query` 开始时注册可取消 context，结束时（含 defer）注销。取消时调用 `cancel()`，驱动层 `QueryContext` 与逐行扫描都会立即返回。前端关闭标签页时若查询仍在运行，会自动调用本方法，避免 context 泄漏。
+> **实现要点**：后端 `Service` 维护 `running map[string]context.CancelFunc`。`Query` 开始时注册可取消 context，结束时（含 defer）注销。取消时调用 `cancel()`，驱动层 `QueryContext` 与逐行扫描都会立即返回。GUI 层关闭标签页时若查询仍在运行，会自动调用本方法，避免 context 泄漏。
 
 ---
 
@@ -330,7 +308,6 @@ interface QueryResult {
 | | |
 |---|---|
 | Go | `func (a *App) Execute(connectionID, sql string) (*clickhouse.ExecResult, error)` |
-| TS | `api.Execute(connectionID: string, sql: string): Promise<ExecResult>` |
 
 执行 DDL / DML（CREATE / ALTER / DROP / INSERT 等）。
 
@@ -346,6 +323,13 @@ interface ExecResult {
 
 > 同样，SQL 错误放在 `ExecResult.error` 而非 Go error。可视化建表 / 编辑表 / 删除表、结果单元格「应用修改」均使用此接口。
 
+### ExecuteBatch(connectionID, statements)
+按序执行多条 DDL / DML 语句（事务外批量），返回每条语句的执行结果。
+
+| | |
+|---|---|
+| Go | `func (a *App) ExecuteBatch(connectionID string, statements []string) (*clickhouse.ExecBatchResult, error)` |
+
 ---
 
 ## 3.1 结果集导出
@@ -356,9 +340,8 @@ interface ExecResult {
 | | |
 |---|---|
 | Go | `func (a *App) GetResultExportFormats() []clickhouse.ResultExportFormat` |
-| TS | `api.GetResultExportFormats(): Promise<ResultExportFormat[]>` |
 
-当前支持 8 种格式（注册表模式，新增格式只需在 `internal/clickhouse/export.go` 追加一项，前端自动感知）：
+当前支持 8 种格式（注册表模式，新增格式只需在 `internal/clickhouse/export.go` 追加一项，GUI 层自动感知）：
 
 | id | 名称 | 扩展名 | 说明 | 用到 `target` |
 |---|---|---|---|---|
@@ -383,20 +366,18 @@ interface ExecResult {
 
 ---
 
-### SaveQueryResultAs(format, columns, rows, target)
-把当前结果集按指定格式写入用户选择的文件。
+### WriteResultExportToPath(format, columns, rows, target, path)
+把当前结果集按指定格式写入给定路径（由 GUI 层弹「另存为」对话框选定路径后调用）。
 
 | | |
 |---|---|
-| Go | `func (a *App) SaveQueryResultAs(format string, columns []string, rows [][]interface{}, target string) (string, error)` |
-| TS | `api.SaveQueryResultAs(format: string, columns: string[], rows: any[][], target?: string): Promise<string>` |
-| 返回 | 实际写入的文件路径（用户取消时为空） |
+| Go | `func (a *App) WriteResultExportToPath(format string, columns []string, rows [][]interface{}, target string, path string) error` |
 
-`target` 仅 `insert` / `sql_ddl` 格式使用（目标表名，可为 `db.table` 或带反引号的完整名，必填，为空时报错）；`sql_ddl` 未指定表名时前端会回退到占位符 `your_table`。其余格式传空字符串即可。
+`target` 仅 `insert` / `sql_ddl` 格式使用（目标表名，可为 `db.table` 或带反引号的完整名，必填，为空时报错）；`sql_ddl` 未指定表名时 GUI 层会回退到占位符 `your_table`。其余格式传空字符串即可。
 
-> 由前端把已渲染的结果数据传回后端渲染落盘，不重新查库，因此导出的就是用户眼前这份数据（包括被截断的部分）。
+> 由 GUI 层把已渲染的结果数据传回后端渲染落盘，不重新查库，因此导出的就是用户眼前这份数据（包括被截断的部分）。
 >
-> **流式落盘**：后端先弹文件对话框，再用 `os.Create` 打开文件，然后通过 `clickhouse.ExportResultTo(io.Writer, ...)` 逐行写出，不在内存中构造完整字符串，因此大结果导出不再产生「行数据 + 完整文本」双份内存占用。旧的 `ExportResultByFormat` 保留为基于 `bytes.Buffer` 的适配层，与 `ExportResultTo` 输出逐字节一致（`export_test.go` 有对应一致性与写入失败用例）。
+> **流式落盘**：后端用 `os.Create` 打开文件，再通过 `clickhouse.ExportResultTo(io.Writer, ...)` 逐行写出，不在内存中构造完整字符串，因此大结果导出不再产生「行数据 + 完整文本」双份内存占用。旧的 `ExportResultByFormat` 保留为基于 `bytes.Buffer` 的适配层，与 `ExportResultTo` 输出逐字节一致（`export_test.go` 有对应一致性与写入失败用例）。
 
 ---
 
@@ -408,7 +389,6 @@ interface ExecResult {
 | | |
 |---|---|
 | Go | `func (a *App) GetQueryHistory() ([]config.HistoryEntry, error)` |
-| TS | `api.GetQueryHistory(): Promise<HistoryEntry[]>` |
 
 HistoryEntry 结构：
 ```ts
@@ -432,7 +412,6 @@ interface HistoryEntry {
 | | |
 |---|---|
 | Go | `func (a *App) DeleteQueryHistory(id string) error` |
-| TS | `api.DeleteQueryHistory(id: string): Promise<void>` |
 
 ---
 
@@ -442,7 +421,6 @@ interface HistoryEntry {
 | | |
 |---|---|
 | Go | `func (a *App) ClearQueryHistory() error` |
-| TS | `api.ClearQueryHistory(): Promise<void>` |
 
 > 只清空查询历史（`history.json`），**不影响**已收藏的 SQL（`saved_sql.json`）。
 
@@ -454,7 +432,6 @@ interface HistoryEntry {
 | | |
 |---|---|
 | Go | `func (a *App) GetSavedSQL() ([]config.SavedSQL, error)` |
-| TS | `api.GetSavedSQL(): Promise<SavedSQL[]>` |
 
 ```ts
 interface SavedSQL {
@@ -477,9 +454,8 @@ interface SavedSQL {
 | | |
 |---|---|
 | Go | `func (a *App) SaveSQL(name string, sql string, connectionID string) (*config.SavedSQL, error)` |
-| TS | `api.SaveSQL(name: string, sql: string, connectionID: string): Promise<SavedSQL>` |
 
-`sql` 为空或与已有收藏（忽略首尾空白）重复时返回 error，文案分别含 `saved sql is empty` / `saved sql already exists`，前端据此提示。
+`sql` 为空或与已有收藏（忽略首尾空白）重复时返回 error，文案分别含 `saved sql is empty` / `saved sql already exists`，GUI 层据此提示。
 
 ---
 
@@ -489,7 +465,6 @@ interface SavedSQL {
 | | |
 |---|---|
 | Go | `func (a *App) UpdateSavedSQL(id string, name string, sql string) (*config.SavedSQL, error)` |
-| TS | `api.UpdateSavedSQL(id: string, name: string, sql: string): Promise<SavedSQL>` |
 
 ID 不存在返回 `saved sql not found`；`sql` 为空同样报错。
 
@@ -501,7 +476,6 @@ ID 不存在返回 `saved sql not found`；`sql` 为空同样报错。
 | | |
 |---|---|
 | Go | `func (a *App) DeleteSavedSQL(id string) error` |
-| TS | `api.DeleteSavedSQL(id: string): Promise<void>` |
 
 ---
 
@@ -513,7 +487,6 @@ ID 不存在返回 `saved sql not found`；`sql` 为空同样报错。
 | | |
 |---|---|
 | Go | `func (a *App) GetTabs() (config.TabsFile, error)` |
-| TS | `api.GetTabs(): Promise<TabsFile>` |
 
 TabsFile 结构：
 ```ts
@@ -526,12 +499,11 @@ interface TabsFile {
 ---
 
 ### SaveTabs(snapshot)
-保存标签页快照，前端在标签增删、重命名、切换、SQL 变更（防抖）时调用。
+保存标签页快照，GUI 层在标签增删、重命名、切换、SQL 变更（防抖）时调用。
 
 | | |
 |---|---|
 | Go | `func (a *App) SaveTabs(snapshot config.TabsFile) error` |
-| TS | `api.SaveTabs(snapshot: TabsFile): Promise<void>` |
 
 > 存于 `tabs.json`。只持久化标题和 SQL，**不持久化查询结果**——重启后标签内容在，结果为空，需要重新执行。
 
@@ -543,7 +515,6 @@ interface TabsFile {
 | | |
 |---|---|
 | Go | `func (a *App) GetSettings() (config.SettingsFile, error)` |
-| TS | `api.GetSettings(): Promise<SettingsFile>` |
 
 ### SaveSettings(settings)
 校验并保存用户偏好设置，返回保存后实际生效的值。
@@ -551,7 +522,6 @@ interface TabsFile {
 | | |
 |---|---|
 | Go | `func (a *App) SaveSettings(settings config.SettingsFile) (config.SettingsFile, error)` |
-| TS | `api.SaveSettings(settings: SettingsFile): Promise<SettingsFile>` |
 
 ```ts
 interface SettingsFile {
@@ -585,7 +555,6 @@ interface SettingsFile {
 | | |
 |---|---|
 | Go | `func (a *App) GetDatabases(connectionID string) ([]string, error)` |
-| TS | `api.GetDatabases(connectionID: string): Promise<string[]>` |
 
 ---
 
@@ -595,7 +564,6 @@ interface SettingsFile {
 | | |
 |---|---|
 | Go | `func (a *App) GetTables(connectionID, database string) ([]clickhouse.TableInfo, error)` |
-| TS | `api.GetTables(connectionID: string, database: string): Promise<TableInfo[]>` |
 
 TableInfo 结构：
 ```ts
@@ -616,9 +584,8 @@ interface TableInfo {
 | | |
 |---|---|
 | Go | `func (a *App) GetViews(connectionID, database string) ([]clickhouse.TableInfo, error)` |
-| TS | `api.GetViews(connectionID: string, database: string): Promise<TableInfo[]>` |
 
-返回结构与 `TableInfo` 相同（`name / engine / comment`），前端据此在左侧导航中单独渲染「视图」分区。
+返回结构与 `TableInfo` 相同（`name / engine / comment`），GUI 层据此在左侧导航中单独渲染「视图」分区。
 
 ---
 
@@ -628,7 +595,6 @@ interface TableInfo {
 | | |
 |---|---|
 | Go | `func (a *App) GetTableSchema(connectionID, database, table string) ([]clickhouse.ColumnInfo, error)` |
-| TS | `api.GetTableSchema(connectionID: string, database: string, table: string): Promise<ColumnInfo[]>` |
 
 ColumnInfo 结构：
 ```ts
@@ -642,7 +608,7 @@ interface ColumnInfo {
 }
 ```
 
-> `is_primary` 用于结果单元格编辑时自动选取 WHERE 依据列（前端 `detectKeyColumns` 优先使用主键）。
+> `is_primary` 用于结果单元格编辑时自动选取 WHERE 依据列（GUI 层 `keyColumnIndices` 优先使用主键）。
 
 ---
 
@@ -652,7 +618,6 @@ interface ColumnInfo {
 | | |
 |---|---|
 | Go | `func (a *App) GetClusters(connectionID string) ([]clickhouse.ClusterInfo, error)` |
-| TS | `api.GetClusters(connectionID: string): Promise<ClusterInfo[]>` |
 
 ClusterInfo 结构：
 ```ts
@@ -679,17 +644,15 @@ interface ClusterInfo {
 | | |
 |---|---|
 | Go | `func (a *App) OpenConfigFolder() error` |
-| TS | `api.OpenConfigFolder(): Promise<void>` |
 
 ---
 
 ### GetAppVersion()
-返回应用版本号。
+返回应用版本号（当前为 `0.2.0-fyne`）。
 
 | | |
 |---|---|
 | Go | `func (a *App) GetAppVersion() string` |
-| TS | `api.GetAppVersion(): Promise<string>` |
 
 ---
 
